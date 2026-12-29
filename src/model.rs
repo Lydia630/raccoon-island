@@ -84,7 +84,6 @@ fn countdown_tick(remaining: f64, unit: f64) -> f64 {
     if partial > 0. { partial } else { unit }
 }
 
-const HOVER: f64 = 0.225;
 const FOLD: f64 = 0.34;
 const DOUBLE_CLICK: f64 = 0.34;
 
@@ -101,14 +100,11 @@ pub struct Navigation {
     pub panel: Panel,
     pub open: bool,
     pub pinned: bool,
-    pub skip_hover: bool,
-    hover_at: Option<f64>,
+    fold_at: Option<f64>,
     pub tap: Option<f64>,
     pub scroll: usize,
     pub last_wheel: f64,
     pub dragging: Option<Slider>,
-    pub dwell: Option<(Page, f64)>,
-    pub anchor: Option<eframe::egui::Pos2>,
 }
 pub struct Model {
     pub prefs: Preferences,
@@ -172,11 +168,10 @@ impl Model {
             self.nav.scroll = 0;
             self.motion.changed = self.now;
         }
-        self.nav.dwell = None;
         self.nav.page = page;
         self.nav.open = true;
         self.nav.tap = None;
-        self.nav.hover_at = None;
+        self.nav.fold_at = None;
         if page == Page::Inbox {
             self.alerts.dismiss();
         }
@@ -187,13 +182,10 @@ impl Model {
     }
     pub fn fold(&mut self) {
         self.desk.editing = None;
-        self.nav.dwell = None;
-        self.nav.anchor = None;
         self.nav.open = false;
-        self.nav.hover_at = None;
+        self.nav.fold_at = None;
         self.nav.pinned = false;
         self.nav.tap = None;
-        self.nav.skip_hover = true;
         self.nav.dragging = None;
         if self.nav.page == Page::Settings {
             self.nav.page = self.nav.previous;
@@ -242,34 +234,18 @@ impl Model {
                 && self.motion.greeting.is_none(),
         }
     }
-    pub fn hover(&mut self, inside: bool, down: bool) {
+    pub fn fold_on_leave(&mut self, inside: bool, down: bool) {
         let n = &mut self.nav;
-        if !inside {
-            n.skip_hover = false;
-        }
-        let expand = inside
-            && !n.open
-            && !n.skip_hover
-            && n.tap.is_none()
-            && self.prefs.hover
-            && self.motion.greeting.is_none()
-            && self.alerts.current.is_none();
-        let collapse = !inside
-            && n.open
-            && !n.pinned
-            && n.page != Page::Settings
-            && self.desk.editing.is_none();
-        if down || !(expand || collapse) {
-            n.hover_at = None;
-            return;
-        }
-        let wait = if expand { HOVER } else { FOLD };
-        if self.now >= *n.hover_at.get_or_insert(self.now + wait) {
-            if expand {
-                self.show(self.relevant());
-            } else {
-                self.fold();
-            }
+        if inside
+            || down
+            || !n.open
+            || n.pinned
+            || n.page == Page::Settings
+            || self.desk.editing.is_some()
+        {
+            n.fold_at = None;
+        } else if self.now >= *n.fold_at.get_or_insert(self.now + FOLD) {
+            self.fold();
         }
     }
     pub fn tap(&mut self) {
@@ -397,8 +373,7 @@ impl Model {
     pub fn next_event(&self) -> f64 {
         [
             self.next_reload,
-            self.nav.hover_at,
-            self.nav.dwell.map(|(_, t)| t),
+            self.nav.fold_at,
             self.nav.tap.map(|t| t + DOUBLE_CLICK),
             self.alerts.expiry(),
             self.timer.end,

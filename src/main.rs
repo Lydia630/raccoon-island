@@ -28,6 +28,34 @@ struct WindowDrag {
     moving: bool,
 }
 
+fn primary_positions(events: &[Event]) -> (Option<Pos2>, Option<Pos2>) {
+    let mut press = None;
+    let mut release = None;
+    let mut motion = None;
+    for event in events {
+        match event {
+            Event::PointerMoved(pos) => motion = Some(*pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                ..
+            } => {
+                if *pressed {
+                    press = Some(*pos);
+                    release = None;
+                    motion = None;
+                } else {
+                    // winit may reuse a local position from before the window moved.
+                    release = motion;
+                }
+            }
+            _ => {}
+        }
+    }
+    (press, release)
+}
+
 struct Island {
     model: Model,
     desktop: Desktop,
@@ -36,6 +64,7 @@ struct Island {
     start: Instant,
     resting: Option<Pos2>,
     pointer_watch: Option<desktop::PointerWatch>,
+    primary_down: bool,
     drag: Option<WindowDrag>,
     surface_height: f32,
     drift: i32,
@@ -57,6 +86,7 @@ impl Island {
             start: Instant::now(),
             resting: None,
             pointer_watch: None,
+            primary_down: false,
             drag: None,
             surface_height: WINDOW_SIZE.y,
             drift: 0,
@@ -99,39 +129,50 @@ impl Island {
         if m.prefs.locked || m.desk.editing.is_some() || m.alerts.current.is_some() {
             return false;
         }
-        if !m.nav.open {
-            return rect.contains(p);
+        if m.nav.open {
+            return m.motion.reveal.x > 0.75 && pages::drag_area(rect).contains(p);
         }
-        m.motion.reveal.x > 0.75 && pages::drag_area(rect).contains(p)
+        // The panel is still under the pointer while the greeting folds it.
+        if m.motion.greeting.is_some() || m.motion.reveal.x > 0.01 {
+            return false;
+        }
+        // Reserve the leading square for the raccoon in either orientation.
+        let offset = p - rect.min;
+        let along = if m.prefs.vertical { offset.y } else { offset.x };
+        rect.contains(p) && along >= rect.width().min(rect.height())
     }
 
     fn move_island(&mut self, ctx: &Context) -> Result<bool> {
-        if self.model.prefs.locked {
+        let ((pressed, released), held, cancel) = ctx.input(|i| {
+            (
+                primary_positions(&i.events),
+                i.pointer.primary_down(),
+                i.pointer.secondary_pressed(),
+            )
+        });
+        // A shrinking X11 input shape can cause CursorLeft before ButtonRelease.
+        // egui then keeps primary_down set. Only a new press may rearm it.
+        let tracking = held && (self.primary_down || pressed.is_some());
+        let pointer = if tracking {
+            self.desktop.pressed_pointer()?
+        } else {
+            None
+        };
+        self.primary_down = pointer.is_some();
+        if self.model.prefs.locked || cancel {
             self.drag = None;
             return Ok(false);
         }
         let scale = ctx.pixels_per_point();
         let rect = self.contour(ctx).rect;
-        let (pressed, held) = ctx.input(|i| {
-            let pressed = i.events.iter().find_map(|event| match event {
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed: true,
-                    ..
-                } => Some(*pos),
-                _ => None,
-            });
-            (pressed, i.pointer.primary_down())
-        });
         if ctx
             .pointer_hover_pos()
             .is_some_and(|p| self.can_grab(p, rect))
         {
             ctx.set_cursor_icon(CursorIcon::Grab);
         }
-        if let Some(p) = pressed.filter(|&p| self.can_grab(p, rect)) {
-            self.drag = Some(WindowDrag {
+        if let Some(p) = pressed {
+            self.drag = self.can_grab(p, rect).then(|| WindowDrag {
                 start: self.desktop.origin + p.to_vec2() * scale,
                 grab: (p - rect.min) * scale,
                 moving: false,
@@ -140,33 +181,39 @@ impl Island {
         let Some(mut drag) = self.drag.take() else {
             return Ok(false);
         };
-        // A local pointer delta includes the movement of our own X11 window.
-        let pointer = self.desktop.pointer()?;
+        // Use the last motion before release, never the cursor's later position.
+        let pointer = match (pointer, released) {
+            (Some(p), _) => p,
+            (None, Some(p)) => self.desktop.origin + p.to_vec2() * scale,
+            // X11 can observe button-up one frame before the release event.
+            (None, None) => {
+                let moving = drag.moving;
+                self.drag = tracking.then_some(drag);
+                return Ok(moving);
+            }
+        };
         drag.moving |= pointer.distance(drag.start) >= 5. * scale;
         if drag.moving {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
             self.pointer_watch = None;
             self.resting = None;
-            self.model.nav.dwell = None;
             self.model.nav.tap = None;
-            self.model.nav.skip_hover = !self.model.nav.open;
             let desired = Rect::from_min_size(pointer - drag.grab, rect.size() * scale);
             self.model
                 .prefs
                 .set_position(self.desktop.dragged_position(pointer, desired, scale));
         }
         let moving = drag.moving;
-        if held {
+        if self.primary_down {
             self.drag = Some(drag);
         }
         Ok(moving)
     }
 
     fn input(&mut self, ctx: &Context) {
-        let (over, held, menu, scroll, drop, files) = ctx.input(|i| {
+        let (over, menu, scroll, drop, files) = ctx.input(|i| {
             (
                 i.pointer.hover_pos().is_some(),
-                i.pointer.primary_down(),
                 i.pointer.secondary_clicked(),
                 i.raw_scroll_delta.y,
                 !i.raw.hovered_files.is_empty(),
@@ -193,7 +240,8 @@ impl Island {
             }
         }
         let stationary = self.stationary(ctx);
-        self.model.hover(over || drop || stationary, held);
+        self.model
+            .fold_on_leave(over || drop || stationary, self.primary_down);
         self.wheel(scroll);
     }
 
@@ -316,7 +364,7 @@ impl Island {
             origin: rect.min,
             cursor: ctx.pointer_hover_pos().filter(|_| !moving),
             click: !moving && ctx.input(|i| i.pointer.primary_clicked()),
-            down: !moving && ctx.input(|i| i.pointer.primary_down()),
+            down: !moving && self.primary_down,
         };
         if let Some(orb) = c.orb {
             canvas
@@ -399,6 +447,7 @@ impl Island {
         }
         if self.desktop.hidden {
             self.drag = None;
+            self.primary_down = false;
             self.resting = None;
             self.pointer_watch = None;
             if self.model.desk.editing.is_none() {
@@ -446,12 +495,7 @@ impl Island {
         if editing != editor_open || editor_open && ctx.input(|i| i.pointer.primary_pressed()) {
             self.desktop.text_focus(editor_open)?;
         }
-        // Hover navigation and Enter can change the view after the spring step.
         let view_changed = page != self.model.nav.page || editing != editor_open;
-        if view_changed {
-            self.model.nav.anchor = ctx.pointer_hover_pos();
-            self.model.nav.dwell = None;
-        }
         // A long vertical island can shrink past a stationary pointer even
         // when the same page opens. Wait for actual motion before folding.
         if self.model.nav.open
@@ -524,7 +568,7 @@ fn small(c: &mut Canvas<'_>, m: &mut Model, rect: Rect) {
             c.origin.y = rect.center().y - 24.;
             pages::compact(c, m, rect.width());
         }
-        if c.click && !m.nav.open {
+        if c.click && !m.nav.open && m.motion.greeting.is_none() {
             m.tap();
         }
     }

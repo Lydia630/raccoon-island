@@ -172,9 +172,7 @@ fn appearance(c: &Canvas<'_>, m: &mut Model) {
         }
     }
     appearance_sliders(c, m);
-    if toggle_row(c, [25., 274., 190.], "悬停展开", m.prefs.hover) {
-        m.prefs.hover = !m.prefs.hover;
-    }
+    c.label("单击展开 · 双击摸头", [25., 274., 13., 210.], c.theme.dim);
     if toggle_row(c, [255., 274., 195.], "动态效果", m.prefs.motion) {
         m.prefs.motion = !m.prefs.motion;
     }
@@ -185,9 +183,9 @@ fn placement(c: &Canvas<'_>, p: &mut Preferences) {
         p.locked = !p.locked;
     }
     let hint = if p.locked {
-        "解锁后，拖动收起的岛或面板左上角即可移动"
+        "解锁后，拖动时钟区域或面板左上角即可移动"
     } else {
-        "拖到合适的位置，点上方的锁固定，重启后依然保留"
+        "拖动时钟区域或面板左上角，点上方的锁固定位置"
     };
     c.label(hint, [25., 140., 12., 425.], c.theme.dim);
     c.label("收起方向", [25., 179., 14., 112.], c.theme.text);
@@ -352,10 +350,7 @@ fn extras(c: &Canvas<'_>, m: &mut Model) {
             m.alerts.remove(&Source::App);
         }
     }
-    if toggle(c, 156., "停留 0.2 秒切换底栏页面", p.hover_tabs) {
-        p.hover_tabs = !p.hover_tabs;
-    }
-    if toggle(c, 196., "OLED 像素偏移", p.oled) {
+    if toggle(c, 176., "OLED 像素偏移", p.oled) {
         p.oled = !p.oled;
     }
     c.label("音乐律动", [25., 238., 14., 120.], c.theme.text);

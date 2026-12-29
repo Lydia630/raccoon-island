@@ -158,7 +158,6 @@ pub fn toast(c: &Canvas<'_>, m: &mut Model) {
     c.label(detail, [70., 50., 13., 222.], c.theme.dim);
     if c.tool("close", [317., 38.], c.theme.dim) {
         m.alerts.dismiss();
-        m.nav.skip_hover = true;
     } else if c.click && a.source != Source::System {
         if let Source::Agenda(k) = a.source {
             m.alerts.dismiss();
@@ -342,7 +341,6 @@ pub fn nav(c: &Canvas<'_>, m: &mut Model, h: f32) -> bool {
         ("tray", "置物"),
     ];
     let mut selected = None;
-    let mut hovered = None;
     let x = |i: usize| 24. + i as f32 * 85.2;
     let color = |i: usize| {
         if m.nav.page == PAGES[i] {
@@ -354,9 +352,6 @@ pub fn nav(c: &Canvas<'_>, m: &mut Model, h: f32) -> bool {
     // Keep the five atlas images in one draw instead of alternating textures.
     for (i, (_, title)) in tabs.iter().enumerate() {
         let bounds = [x(i), y - 20., 85., 40.];
-        if c.hover(bounds) {
-            hovered = Some(PAGES[i]);
-        }
         if c.hit(bounds) {
             selected = Some(PAGES[i]);
         }
@@ -369,36 +364,7 @@ pub fn nav(c: &Canvas<'_>, m: &mut Model, h: f32) -> bool {
         c.paint
             .circle_filled(c.pt([x(Page::Inbox as usize) + 32., y - 8.]), 3.5, CORAL);
     }
-    if c.cursor
-        .zip(m.nav.anchor)
-        .is_none_or(|(p, a)| p.distance(a) > 3.)
-    {
-        m.nav.anchor = None;
-    }
-    let hover = hovered.filter(|page| {
-        m.prefs.hover_tabs
-            && m.nav.open
-            && m.nav.page != *page
-            && m.nav.anchor.is_none()
-            && !c.down
-            && m.desk.editing.is_none()
-            && m.motion.reveal.x > 0.99
-    });
-    if let Some(page) = hover {
-        if let Some((target, until)) = m.nav.dwell
-            && target == page
-        {
-            if m.now >= until {
-                selected = Some(page);
-            }
-        } else {
-            m.nav.dwell = Some((page, m.now + 0.2));
-        }
-    } else {
-        m.nav.dwell = None;
-    }
     if let Some(page) = selected {
-        m.nav.anchor = c.cursor;
         m.show(page);
     }
     selected.is_some()

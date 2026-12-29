@@ -579,9 +579,11 @@ impl Desktop {
             .find(|m| m.name == position.display)
             .unwrap_or(&self.monitors[0])
     }
-    pub fn pointer(&self) -> Result<Pos2> {
+    pub fn pressed_pointer(&self) -> Result<Option<Pos2>> {
         let p = self.conn.query_pointer(self.root)?.reply()?;
-        Ok(pos2(p.root_x as f32, p.root_y as f32))
+        Ok(p.mask
+            .contains(KeyButMask::BUTTON1)
+            .then(|| pos2(p.root_x as f32, p.root_y as f32)))
     }
     pub fn dragged_position(&self, pointer: Pos2, rect: Rect, scale: f32) -> Position {
         let monitor = self
