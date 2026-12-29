@@ -139,19 +139,75 @@ pub fn devices(c: &Canvas<'_>, m: &mut Model) {
     }
 }
 
-fn audio_command(args: &[&str]) -> Result<String> {
+fn audio_command(program: &str, args: &[&str]) -> Result<String> {
     let output = Command::new("timeout")
-        .args(["3", "wpctl"])
+        .args(["3", program])
         .args(args)
         .env("LC_ALL", "C")
         .output()?;
     ensure!(
         output.status.success(),
-        "无法访问音频服务，请检查 WirePlumber"
+        "无法访问音频服务，请检查 {program}"
     );
     Ok(String::from_utf8(output.stdout)?)
 }
+
+const PULSE_SINK: &str = "@DEFAULT_SINK@";
+
+fn pulse_levels() -> Result<(u32, Vec<u32>)> {
+    let volume = audio_command("pactl", &["get-sink-volume", PULSE_SINK])?;
+    let channels = volume
+        .split_whitespace()
+        .filter_map(|part| part.strip_suffix('%'))
+        .map(str::parse)
+        .collect::<Result<Vec<u32>, _>>()?;
+    let peak = *channels.iter().max().context("无法读取音量")?;
+    Ok((peak, channels))
+}
+
+fn pulse_volume(level: Option<&str>) -> Result<(u32, bool)> {
+    match level {
+        Some("toggle") => {
+            audio_command("pactl", &["set-sink-mute", PULSE_SINK, "toggle"])?;
+        }
+        Some(value) => {
+            // A single percentage in pactl would reset the left/right balance.
+            let (peak, channels) = pulse_levels()?;
+            let peak = u64::from(peak);
+            let target = value
+                .strip_suffix('%')
+                .context("无效音量")?
+                .parse::<u64>()?;
+            let levels: Vec<_> = channels
+                .iter()
+                .map(|&channel| {
+                    let scaled = (u64::from(channel) * target + peak / 2)
+                        .checked_div(peak)
+                        .unwrap_or(target);
+                    format!("{scaled}%")
+                })
+                .collect();
+            let mut args = vec!["set-sink-volume", PULSE_SINK];
+            args.extend(levels.iter().map(String::as_str));
+            audio_command("pactl", &args)?;
+        }
+        None => {}
+    }
+    let (percent, _) = pulse_levels()?;
+    let mute = audio_command("pactl", &["get-sink-mute", PULSE_SINK])?;
+    let muted = match mute.trim() {
+        "Mute: yes" => true,
+        "Mute: no" => false,
+        _ => anyhow::bail!("无法读取静音状态"),
+    };
+    Ok((percent, muted))
+}
+
 fn volume(level: Option<&str>) -> Result<(u32, bool)> {
+    // Linyaps exposes the PulseAudio socket without a direct PipeWire mount.
+    if std::env::var_os("LINGLONG_APPID").is_some() {
+        return pulse_volume(level);
+    }
     const SINK: &str = "@DEFAULT_AUDIO_SINK@";
     if let Some(v) = level {
         let cmd = if v == "toggle" {
@@ -159,9 +215,9 @@ fn volume(level: Option<&str>) -> Result<(u32, bool)> {
         } else {
             "set-volume"
         };
-        audio_command(&[cmd, SINK, v])?;
+        audio_command("wpctl", &[cmd, SINK, v])?;
     }
-    let state = audio_command(&["get-volume", SINK])?;
+    let state = audio_command("wpctl", &["get-volume", SINK])?;
     let v = state
         .split_whitespace()
         .nth(1)
