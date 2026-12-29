@@ -1,0 +1,11 @@
+{
+    "id": "stand",
+    "name": "站立提醒",
+    "title": "起来站一会儿吧",
+    "message": "伸个懒腰，活动一下肩颈。",
+    "minutes": [
+        60
+    ],
+    "enabledByDefault": true,
+    "icon": "stretch"
+}

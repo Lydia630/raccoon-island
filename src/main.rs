@@ -1,0 +1,491 @@
+mod alerts;
+mod art;
+mod desktop;
+mod glass;
+mod media_files;
+mod model;
+mod motion;
+mod pages;
+mod preferences;
+mod services;
+mod settings;
+mod tools;
+use anyhow::{Context as _, Result};
+use art::{Assets, CORAL, Canvas, GOLD, Head, ICE};
+use desktop::{Contour, Desktop};
+use eframe::egui::{emath::TSTransform, *};
+use glass::{Glass, Material};
+use model::{Model, PAGES, Page};
+use motion::{Greeting, smooth};
+use std::time::{Duration, Instant};
+use winit::platform::x11::EventLoopBuilderExtX11;
+
+const WINDOW_SIZE: Vec2 = vec2(600., 410.);
+
+struct Island {
+    model: Model,
+    desktop: Desktop,
+    assets: Assets,
+    glass: Glass,
+    start: Instant,
+    resting: Option<Pos2>,
+    pointer_watch: Option<desktop::PointerWatch>,
+    surface_height: f32,
+    drift: i32,
+    shift_at: f64,
+}
+
+impl Island {
+    fn new(cc: &eframe::CreationContext<'_>) -> Result<Self> {
+        let desktop = Desktop::attach(cc)?;
+        let gl = cc.gl.as_ref().context("未找到 OpenGL 上下文")?;
+        let glass = Glass::new(gl)?;
+        let assets = Assets::load(&cc.egui_ctx)?;
+        let model = Model::new(cc.egui_ctx.clone())?;
+        Ok(Self {
+            model,
+            assets,
+            glass,
+            desktop,
+            start: Instant::now(),
+            resting: None,
+            pointer_watch: None,
+            surface_height: WINDOW_SIZE.y,
+            drift: 0,
+            shift_at: 0.,
+        })
+    }
+
+    fn wheel(&mut self, delta: f32) {
+        let m = &mut self.model;
+        if delta.abs() < 0.1 || !m.nav.open || m.now - m.nav.last_wheel < 0.26 {
+            return;
+        }
+        let step = if delta < 0. { 1 } else { -1 };
+        if m.nav.page == Page::Tools {
+            m.nav.last_wheel = m.now;
+            if m.desk.selected.is_none() {
+                m.desk.turn(step);
+            } else {
+                m.nav.scroll = m.nav.scroll.saturating_add_signed(step);
+            }
+            return;
+        }
+        let n = &mut m.nav;
+        let count = match n.page {
+            Page::Inbox => m.alerts.history.len(),
+            Page::Shelf => m.files.len(),
+            Page::Settings => m.plugins.entries.len(),
+            _ => 0,
+        };
+        n.last_wheel = m.now;
+        if count > 3 {
+            n.scroll = n.scroll.saturating_add_signed(step).min(count - 3);
+        } else if n.page != Page::Settings {
+            let i = (n.page as isize + step).rem_euclid(PAGES.len() as isize);
+            m.show(PAGES[i as usize]);
+        }
+    }
+    fn input(&mut self, ctx: &Context) {
+        let (over, held, menu, scroll, drop, files) = ctx.input(|i| {
+            (
+                i.pointer.hover_pos().is_some(),
+                i.pointer.primary_down(),
+                i.pointer.secondary_clicked(),
+                i.raw_scroll_delta.y,
+                !i.raw.hovered_files.is_empty(),
+                i.raw.dropped_files.clone(),
+            )
+        });
+        if self.model.desk.editing.is_some() {
+            return;
+        }
+        if menu {
+            self.model.show(Page::Settings);
+        }
+        if drop || !files.is_empty() {
+            self.model.show(Page::Shelf);
+            let shelf = &mut self.model.files;
+            for path in files
+                .into_iter()
+                .filter_map(|f| f.path)
+                .filter(|p| p.is_absolute())
+            {
+                shelf.retain(|p| p != &path);
+                shelf.insert(0, path);
+                shelf.truncate(30);
+            }
+        }
+        let stationary = self.stationary(ctx);
+        self.model.hover(over || drop || stationary, held);
+        self.wheel(scroll);
+    }
+
+    fn stationary(&mut self, ctx: &Context) -> bool {
+        let Some(old) = self.resting else {
+            return false;
+        };
+        let nav = &self.model.nav;
+        if !nav.open || nav.pinned || nav.page == Page::Settings {
+            self.resting = None;
+        } else if let Some(p) = ctx.pointer_hover_pos() {
+            self.pointer_watch = None;
+            if old.distance(p) > 5. {
+                self.resting = None;
+            }
+        } else if self
+            .pointer_watch
+            .get_or_insert_with(|| self.desktop.watch_pointer(old, ctx))
+            .moved()
+        {
+            self.resting = None;
+        }
+        if self.resting.is_none() {
+            self.pointer_watch = None;
+        }
+        self.resting.is_some()
+    }
+
+    fn contour(&self, ctx: &Context) -> Contour {
+        let m = &self.model;
+        let a = &m.motion;
+        let offset = if m.prefs.motion { a.offset(m.now) } else { 0. };
+        let size = a.size();
+        let x = ctx.screen_rect().center().x + offset + self.drift as f32 / ctx.pixels_per_point();
+        let y = if m.prefs.notch { 0. } else { 24. };
+        let rect = Rect::from_center_size(pos2(x, y + size.y / 2.), size);
+        let corner = (24. + a.reveal.x * 10.).min(size.y * 0.5);
+        let shoulder = if m.prefs.notch { 16. } else { 0. };
+        let orb = (a.orb.x > 0.04).then(|| {
+            Rect::from_center_size(
+                rect.right_center() + vec2(28. * a.orb.x, 0.),
+                Vec2::splat(36. * a.orb.x),
+            )
+        });
+        let pet = a
+            .greeting
+            .map(|_| Rect::from_center_size(pos2(x, rect.bottom() + 70.), vec2(162., 120.)));
+        Contour {
+            rect,
+            corner,
+            shoulder,
+            orb,
+            pet,
+        }
+    }
+    fn material(&self, ctx: &Context, c: &Contour) -> Material {
+        let m = &self.model;
+        let theme = m.prefs.palette();
+        let light = if m.prefs.motion {
+            ctx.pointer_hover_pos()
+                .map(|p| 2. * (p - c.rect.center()) / c.rect.size())
+        } else {
+            None
+        };
+        let p = light.unwrap_or(vec2(-0.73, -0.6));
+        let beam = if m.prefs.motion {
+            (((m.now - m.motion.sweep) / 0.82) as f32).min(1.) * 4. - 2.
+        } else {
+            2.
+        };
+        let mut tint = theme.tint;
+        if !self.desktop.composited {
+            tint[3] = 1.;
+        }
+        let [r, g, b, _] = theme.accent.to_normalized_gamma_f32();
+        Material {
+            rect: c.rect,
+            corner: c.corner,
+            shoulder: c.shoulder,
+            tint,
+            accent: [r, g, b],
+            optics: [p.x, p.y, beam, m.motion.orb.x],
+        }
+    }
+
+    fn render(&mut self, ctx: &Context, c: &Contour) {
+        let rect = c.rect;
+        let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("surface")));
+        self.glass.paint(&painter, self.material(ctx, c));
+        let mut canvas = Canvas {
+            paint: painter,
+            art: &self.assets,
+            theme: self.model.prefs.palette(),
+            composited: self.desktop.composited,
+            origin: rect.min,
+            cursor: ctx.pointer_hover_pos(),
+            click: ctx.input(|i| i.pointer.primary_clicked()),
+            down: ctx.input(|i| i.pointer.primary_down()),
+        };
+        if let Some(orb) = c.orb {
+            canvas
+                .paint
+                .set_opacity(self.model.motion.orb.x.clamp(0., 1.));
+            canvas.icon(
+                "chat",
+                [orb.center().x - rect.left(), rect.height() / 2., 19.],
+                canvas.theme.text,
+            );
+            canvas
+                .paint
+                .circle_filled(orb.center() + vec2(10., -10.), 3.5, CORAL);
+            if canvas.click && canvas.cursor.is_some_and(|p| orb.contains(p)) {
+                self.model.show(Page::Inbox);
+                canvas.click = false;
+            }
+        }
+        if let Some(pet) = c.pet {
+            greeting(&mut canvas, &self.model, pet);
+        }
+        let t = self.model.motion.reveal.x.clamp(0., 1.);
+        if t < 0.34 {
+            small(&mut canvas, &mut self.model, rect);
+        }
+        if t > 0.24 {
+            panel(&mut canvas, &mut self.model, rect);
+        }
+    }
+    fn fit_surface(&mut self, ctx: &Context, target_height: f32, moving: bool) {
+        // Swaps cover transparent pixels too. Keep the top and horizontal center
+        // fixed and reserve room for the spring overshoot and the shadow.
+        let m = &self.model;
+        let panel = m.motion.height.x.max(target_height);
+        let height = if !m.prefs.motion || panel > 252. {
+            WINDOW_SIZE.y
+        } else if m.motion.greeting.is_some() {
+            if panel > 86. { WINDOW_SIZE.y } else { 244. }
+        } else if !m.nav.open
+            && m.playing()
+            && ctx.pointer_hover_pos().is_none()
+            && (self.surface_height == 136. || !moving)
+        {
+            136.
+        } else {
+            304.
+        };
+        if self.surface_height != height {
+            self.surface_height = height;
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(WINDOW_SIZE.x, height)));
+        }
+    }
+
+    fn schedule(&self, ctx: &Context, paint_at: f64) {
+        let mut deadline = paint_at
+            .min(self.desktop.check_at)
+            .min(self.model.next_event());
+        if self.model.prefs.oled && !self.model.nav.open && self.shift_at > self.model.now {
+            deadline = deadline.min(self.shift_at);
+        }
+        // egui 0.31 subtracts predicted_dt from every delayed wakeup.
+        let lead = ctx.input(|i| i.predicted_dt);
+        let delay = (deadline - self.start.elapsed().as_secs_f64()).max(0.);
+        ctx.request_repaint_after(Duration::from_secs_f64(delay) + Duration::from_secs_f32(lead));
+    }
+
+    fn frame(&mut self, ctx: &Context) -> Result<()> {
+        let now = self.start.elapsed().as_secs_f64();
+        self.desktop.refresh(now)?;
+        self.model.tick(now, self.desktop.hidden);
+        let desk = &mut self.model.desk;
+        if let Err(e) = desk.clips.sync(desk.recording(), ctx) {
+            desk.disable_clips(e);
+        }
+        if self.desktop.hidden {
+            self.resting = None;
+            self.pointer_watch = None;
+            if self.model.desk.editing.is_none() {
+                self.model.fold();
+            }
+            self.model.persist();
+            self.desktop.text_focus(false)?;
+            self.desktop
+                .sync(self.contour(ctx), ctx.pixels_per_point())?;
+            self.schedule(ctx, self.desktop.check_at);
+            return Ok(());
+        }
+        let page = self.model.nav.page;
+        self.input(ctx);
+        if !self.model.prefs.oled {
+            self.drift = 0;
+        } else if now >= self.shift_at && !self.model.nav.open && ctx.pointer_hover_pos().is_none()
+        {
+            self.drift = match self.drift {
+                3 => 2,
+                -3 => -2,
+                _ => {
+                    let phase = (now / 45.) as i32 % 12;
+                    let goal = 3 - (phase - 3).abs() + 2 * (phase - 9).max(0);
+                    self.drift + (goal - self.drift).signum()
+                }
+            };
+            self.shift_at = now + 45.;
+        }
+        let target = self.model.target();
+        let target_height = target.size.y;
+        let active = self
+            .model
+            .motion
+            .advance(target, now, self.model.prefs.motion);
+        self.fit_surface(ctx, target_height, active);
+        let contour = self.contour(ctx);
+        let editing = self.model.desk.editing.is_some();
+        self.render(ctx, &contour);
+        let editor_open = self.model.desk.editing.is_some();
+        if editing != editor_open || editor_open && ctx.input(|i| i.pointer.primary_pressed()) {
+            self.desktop.text_focus(editor_open)?;
+        }
+        // Hover navigation and Enter can change the view after the spring step.
+        let view_changed = page != self.model.nav.page || editing != editor_open;
+        if view_changed {
+            self.model.nav.anchor = ctx.pointer_hover_pos();
+            self.model.nav.dwell = None;
+        }
+        if self.model.nav.open
+            && page != self.model.nav.page
+            && self.model.target().size.y < contour.rect.height() - 4.
+        {
+            self.pointer_watch = None;
+            self.resting = ctx.pointer_hover_pos();
+        }
+        self.desktop.sync(contour, ctx.pixels_per_point())?;
+        if self.model.nav.dragging.is_none() {
+            self.model.persist();
+        }
+        let clicked = ctx.input(|i| i.pointer.any_click());
+        let period = self
+            .model
+            .paint_interval(active || clicked || view_changed, self.desktop.frame_period);
+        self.schedule(ctx, now + period);
+        Ok(())
+    }
+}
+
+fn greeting(c: &mut Canvas<'_>, m: &Model, rect: Rect) {
+    let elapsed = (m.now - m.motion.greeting.unwrap()) as f32;
+    let pose = Greeting::at(if m.prefs.motion { elapsed } else { 0.75 });
+    let xy = rect.center() - c.origin;
+    c.paint.set_opacity(pose.alpha);
+    c.head(
+        xy.into(),
+        Head {
+            width: 143. * pose.scale,
+            angle: pose.angle,
+            happy: true,
+            look: Vec2::ZERO,
+        },
+    );
+    for (x, y, s, color) in [
+        (-60., -42., 16., GOLD),
+        (72., -15., 13., ICE),
+        (59., 38., 10., GOLD),
+    ] {
+        c.icon(
+            "spark",
+            [xy.x + x * pose.scale, xy.y + y * pose.scale, s * pose.scale],
+            color,
+        );
+    }
+}
+
+fn small(c: &mut Canvas<'_>, m: &mut Model, rect: Rect) {
+    let alpha = (1. - 3. * m.motion.reveal.x).clamp(0., 1.);
+    c.paint.set_clip_rect(rect);
+    c.paint.set_opacity(alpha);
+    if m.alerts.current.is_some() {
+        c.origin = rect.center() - vec2(172., 38.);
+        c.paint
+            .set_opacity(alpha * smooth((rect.height() - 48.) / 24.));
+        pages::toast(c, m);
+    } else {
+        c.origin.y = rect.center().y - 24.;
+        pages::compact(c, m, rect.width());
+        if c.click && !m.nav.open {
+            m.tap();
+        }
+    }
+}
+
+fn panel(c: &mut Canvas<'_>, m: &mut Model, rect: Rect) {
+    let t = m.motion.reveal.x.clamp(0., 1.);
+    let alpha = ((t - 0.24) * 1.65).clamp(0., 1.);
+    let layer = LayerId::new(Order::Middle, Id::new("content"));
+    let ctx = c.paint.ctx().clone();
+    c.paint = Painter::new(ctx.clone(), layer, rect.shrink(1.));
+    c.paint.set_opacity(alpha);
+    c.origin = pos2(rect.center().x - 237., rect.top());
+    let click = c.click;
+    c.click &= m.nav.open && t > 0.75;
+    let editing = m.desk.editing.is_some();
+    c.click &= !editing;
+    let header_hit = pages::header(c, m);
+    c.click &= !header_hit;
+    let nav_hit = !editing && m.nav.page != Page::Settings && pages::nav(c, m, rect.height());
+    c.click &= !nav_hit;
+    let fade = if m.prefs.motion {
+        smooth(((m.now - m.motion.changed) / 0.285) as f32)
+    } else {
+        1.
+    };
+    c.origin.x += 16. * (1. - fade);
+    c.paint.set_opacity(alpha * (0.08 + 0.92 * fade));
+    if editing {
+        c.click = click && m.nav.open;
+    }
+    let action = pages::body(c, m) || header_hit || nav_hit;
+    if !action && click && m.nav.open {
+        m.tap();
+    }
+    let scale = 0.82 + 0.18 * t;
+    let shift = rect.center().to_vec2() * (1. - scale) - vec2(0., 9. * (1. - t));
+    ctx.transform_layer_shapes(layer, TSTransform::new(shift, scale));
+}
+
+impl eframe::App for Island {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if let Err(e) = self.frame(ctx) {
+            eprintln!("桌面窗口更新失败 {e}");
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
+        [0.; 4]
+    }
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        let _ = self.desktop.text_focus(false);
+        self.model.persist();
+        if let Some(gl) = gl {
+            self.glass.release(gl);
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    let viewport = ViewportBuilder::default()
+        .with_title("小浣熊灵动岛")
+        .with_icon(
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                .expect("应用图标 PNG 无效"),
+        )
+        .with_app_id("raccoon-island")
+        .with_inner_size(WINDOW_SIZE)
+        .with_decorations(false)
+        .with_active(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_transparent(true)
+        .with_always_on_top();
+    let options = eframe::NativeOptions {
+        viewport,
+        vsync: true,
+        persist_window: false,
+        event_loop_builder: Some(Box::new(|b| {
+            b.with_x11();
+        })),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "raccoon-island",
+        options,
+        Box::new(|cc| Ok(Box::new(Island::new(cc)?))),
+    )
+}

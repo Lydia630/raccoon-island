@@ -1,0 +1,12 @@
+{
+    "id": "water",
+    "name": "喝水提醒",
+    "title": "喝口水吧",
+    "message": "放松一下，给自己补点水。",
+    "minutes": [
+        60,
+        120
+    ],
+    "enabledByDefault": true,
+    "icon": "drop"
+}
