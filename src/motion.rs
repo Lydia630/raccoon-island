@@ -52,10 +52,10 @@ pub struct Target {
 }
 
 impl Motion {
-    pub fn new(w: f32) -> Self {
+    pub fn new(size: Vec2) -> Self {
         Self {
-            width: Spring::at(w),
-            height: Spring::at(48.0),
+            width: Spring::at(size.x),
+            height: Spring::at(size.y),
             reveal: Spring::default(),
             tab: Spring::default(),
             orb: Spring::default(),

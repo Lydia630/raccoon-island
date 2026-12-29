@@ -12,7 +12,7 @@ mod settings;
 mod tools;
 use anyhow::{Context as _, Result};
 use art::{Assets, CORAL, Canvas, GOLD, Head, ICE};
-use desktop::{Contour, Desktop};
+use desktop::{Contour, Desktop, Edge};
 use eframe::egui::{emath::TSTransform, *};
 use glass::{Glass, Material};
 use model::{Model, PAGES, Page};
@@ -22,6 +22,12 @@ use winit::platform::x11::EventLoopBuilderExtX11;
 
 const WINDOW_SIZE: Vec2 = vec2(600., 410.);
 
+struct WindowDrag {
+    start: Pos2,
+    grab: Vec2,
+    moving: bool,
+}
+
 struct Island {
     model: Model,
     desktop: Desktop,
@@ -30,6 +36,7 @@ struct Island {
     start: Instant,
     resting: Option<Pos2>,
     pointer_watch: Option<desktop::PointerWatch>,
+    drag: Option<WindowDrag>,
     surface_height: f32,
     drift: i32,
     shift_at: f64,
@@ -50,6 +57,7 @@ impl Island {
             start: Instant::now(),
             resting: None,
             pointer_watch: None,
+            drag: None,
             surface_height: WINDOW_SIZE.y,
             drift: 0,
             shift_at: 0.,
@@ -86,6 +94,74 @@ impl Island {
             m.show(PAGES[i as usize]);
         }
     }
+    fn can_grab(&self, p: Pos2, rect: Rect) -> bool {
+        let m = &self.model;
+        if m.prefs.locked || m.desk.editing.is_some() || m.alerts.current.is_some() {
+            return false;
+        }
+        if !m.nav.open {
+            return rect.contains(p);
+        }
+        m.motion.reveal.x > 0.75 && pages::drag_area(rect).contains(p)
+    }
+
+    fn move_island(&mut self, ctx: &Context) -> Result<bool> {
+        if self.model.prefs.locked {
+            self.drag = None;
+            return Ok(false);
+        }
+        let scale = ctx.pixels_per_point();
+        let rect = self.contour(ctx).rect;
+        let (pressed, held) = ctx.input(|i| {
+            let pressed = i.events.iter().find_map(|event| match event {
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            });
+            (pressed, i.pointer.primary_down())
+        });
+        if ctx
+            .pointer_hover_pos()
+            .is_some_and(|p| self.can_grab(p, rect))
+        {
+            ctx.set_cursor_icon(CursorIcon::Grab);
+        }
+        if let Some(p) = pressed.filter(|&p| self.can_grab(p, rect)) {
+            self.drag = Some(WindowDrag {
+                start: self.desktop.origin + p.to_vec2() * scale,
+                grab: (p - rect.min) * scale,
+                moving: false,
+            });
+        }
+        let Some(mut drag) = self.drag.take() else {
+            return Ok(false);
+        };
+        // A local pointer delta includes the movement of our own X11 window.
+        let pointer = self.desktop.pointer()?;
+        drag.moving |= pointer.distance(drag.start) >= 5. * scale;
+        if drag.moving {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+            self.pointer_watch = None;
+            self.resting = None;
+            self.model.nav.dwell = None;
+            self.model.nav.tap = None;
+            self.model.nav.skip_hover = !self.model.nav.open;
+            let desired = Rect::from_min_size(pointer - drag.grab, rect.size() * scale);
+            self.model
+                .prefs
+                .set_position(self.desktop.dragged_position(pointer, desired, scale));
+        }
+        let moving = drag.moving;
+        if held {
+            self.drag = Some(drag);
+        }
+        Ok(moving)
+    }
+
     fn input(&mut self, ctx: &Context) {
         let (over, held, menu, scroll, drop, files) = ctx.input(|i| {
             (
@@ -151,24 +227,40 @@ impl Island {
         let a = &m.motion;
         let offset = if m.prefs.motion { a.offset(m.now) } else { 0. };
         let size = a.size();
-        let x = ctx.screen_rect().center().x + offset + self.drift as f32 / ctx.pixels_per_point();
-        let y = if m.prefs.notch { 0. } else { 24. };
-        let rect = Rect::from_center_size(pos2(x, y + size.y / 2.), size);
-        let corner = (24. + a.reveal.x * 10.).min(size.y * 0.5);
-        let shoulder = if m.prefs.notch { 16. } else { 0. };
+        let surface = ctx.screen_rect();
+        let fraction = m.prefs.position().fraction();
+        let mut origin = surface.min + m.prefs.offset(surface.size(), size);
+        let drift = offset + self.drift as f32 / ctx.pixels_per_point();
+        if m.prefs.vertical {
+            origin.y += drift;
+        } else {
+            origin.x += drift;
+        }
+        let origin = origin.clamp(surface.min, (surface.max - size).max(surface.min));
+        let rect = Rect::from_min_size(origin, size);
+        let corner = (24. + a.reveal.x * 10.).min(size.min_elem() * 0.5);
+        let side = if fraction.x > 0.5 { -1. } else { 1. };
         let orb = (a.orb.x > 0.04).then(|| {
             Rect::from_center_size(
-                rect.right_center() + vec2(28. * a.orb.x, 0.),
+                rect.center() + vec2(side * (size.x / 2. + 28. * a.orb.x), 0.),
                 Vec2::splat(36. * a.orb.x),
             )
         });
-        let pet = a
-            .greeting
-            .map(|_| Rect::from_center_size(pos2(x, rect.bottom() + 70.), vec2(162., 120.)));
+        let pet = a.greeting.map(|_| {
+            let delta = if m.prefs.vertical {
+                vec2(side * (size.x / 2. + 92.), 0.)
+            } else {
+                let sign = if fraction.y > 0.5 { -1. } else { 1. };
+                vec2(0., sign * (size.y / 2. + 70.))
+            };
+            let pet_size = vec2(162., 120.);
+            let center = surface.shrink2(pet_size / 2.).clamp(rect.center() + delta);
+            Rect::from_center_size(center, pet_size)
+        });
         Contour {
             rect,
             corner,
-            shoulder,
+            edge: Edge::attached(&m.prefs),
             orb,
             pet,
         }
@@ -196,14 +288,23 @@ impl Island {
         Material {
             rect: c.rect,
             corner: c.corner,
-            shoulder: c.shoulder,
+            edge: c.edge,
             tint,
             accent: [r, g, b],
-            optics: [p.x, p.y, beam, m.motion.orb.x],
+            optics: [
+                p.x,
+                p.y,
+                beam,
+                if m.prefs.position().x > 0.5 {
+                    -m.motion.orb.x
+                } else {
+                    m.motion.orb.x
+                },
+            ],
         }
     }
 
-    fn render(&mut self, ctx: &Context, c: &Contour) {
+    fn render(&mut self, ctx: &Context, c: &Contour, moving: bool) {
         let rect = c.rect;
         let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("surface")));
         self.glass.paint(&painter, self.material(ctx, c));
@@ -213,9 +314,9 @@ impl Island {
             theme: self.model.prefs.palette(),
             composited: self.desktop.composited,
             origin: rect.min,
-            cursor: ctx.pointer_hover_pos(),
-            click: ctx.input(|i| i.pointer.primary_clicked()),
-            down: ctx.input(|i| i.pointer.primary_down()),
+            cursor: ctx.pointer_hover_pos().filter(|_| !moving),
+            click: !moving && ctx.input(|i| i.pointer.primary_clicked()),
+            down: !moving && ctx.input(|i| i.pointer.primary_down()),
         };
         if let Some(orb) = c.orb {
             canvas
@@ -246,11 +347,15 @@ impl Island {
         }
     }
     fn fit_surface(&mut self, ctx: &Context, target_height: f32, moving: bool) {
-        // Swaps cover transparent pixels too. Keep the top and horizontal center
-        // fixed and reserve room for the spring overshoot and the shadow.
+        // Resizing a floating or vertical surface would move its origin.
+        // Only the top preset can shrink the swap area without moving.
         let m = &self.model;
         let panel = m.motion.height.x.max(target_height);
-        let height = if !m.prefs.motion || panel > 252. {
+        let height = if m.prefs.vertical
+            || !m.prefs.position().display.is_empty()
+            || !m.prefs.motion
+            || panel > 252.
+        {
             WINDOW_SIZE.y
         } else if m.motion.greeting.is_some() {
             if panel > 86. { WINDOW_SIZE.y } else { 244. }
@@ -284,13 +389,16 @@ impl Island {
 
     fn frame(&mut self, ctx: &Context) -> Result<()> {
         let now = self.start.elapsed().as_secs_f64();
-        self.desktop.refresh(now)?;
+        self.desktop.refresh(now, &self.model.prefs, ctx)?;
+        let was_open = self.model.nav.open;
+        let old_height = self.model.motion.height.x;
         self.model.tick(now, self.desktop.hidden);
         let desk = &mut self.model.desk;
         if let Err(e) = desk.clips.sync(desk.recording(), ctx) {
             desk.disable_clips(e);
         }
         if self.desktop.hidden {
+            self.drag = None;
             self.resting = None;
             self.pointer_watch = None;
             if self.model.desk.editing.is_none() {
@@ -304,7 +412,11 @@ impl Island {
             return Ok(());
         }
         let page = self.model.nav.page;
-        self.input(ctx);
+        let moving = self.move_island(ctx)?;
+        if !moving {
+            self.input(ctx);
+        }
+        self.desktop.place(&self.model.prefs, ctx)?;
         if !self.model.prefs.oled {
             self.drift = 0;
         } else if now >= self.shift_at && !self.model.nav.open && ctx.pointer_hover_pos().is_none()
@@ -329,7 +441,7 @@ impl Island {
         self.fit_surface(ctx, target_height, active);
         let contour = self.contour(ctx);
         let editing = self.model.desk.editing.is_some();
-        self.render(ctx, &contour);
+        self.render(ctx, &contour, moving);
         let editor_open = self.model.desk.editing.is_some();
         if editing != editor_open || editor_open && ctx.input(|i| i.pointer.primary_pressed()) {
             self.desktop.text_focus(editor_open)?;
@@ -340,21 +452,24 @@ impl Island {
             self.model.nav.anchor = ctx.pointer_hover_pos();
             self.model.nav.dwell = None;
         }
+        // A long vertical island can shrink past a stationary pointer even
+        // when the same page opens. Wait for actual motion before folding.
         if self.model.nav.open
-            && page != self.model.nav.page
-            && self.model.target().size.y < contour.rect.height() - 4.
+            && (!was_open || page != self.model.nav.page)
+            && self.model.target().size.y < old_height - 4.
         {
             self.pointer_watch = None;
             self.resting = ctx.pointer_hover_pos();
         }
         self.desktop.sync(contour, ctx.pixels_per_point())?;
-        if self.model.nav.dragging.is_none() {
+        if self.model.nav.dragging.is_none() && self.drag.is_none() {
             self.model.persist();
         }
         let clicked = ctx.input(|i| i.pointer.any_click());
-        let period = self
-            .model
-            .paint_interval(active || clicked || view_changed, self.desktop.frame_period);
+        let period = self.model.paint_interval(
+            active || clicked || view_changed || self.drag.is_some(),
+            self.desktop.frame_period,
+        );
         self.schedule(ctx, now + period);
         Ok(())
     }
@@ -393,12 +508,22 @@ fn small(c: &mut Canvas<'_>, m: &mut Model, rect: Rect) {
     c.paint.set_opacity(alpha);
     if m.alerts.current.is_some() {
         c.origin = rect.center() - vec2(172., 38.);
-        c.paint
-            .set_opacity(alpha * smooth((rect.height() - 48.) / 24.));
+        c.paint.set_opacity(
+            alpha * smooth((rect.height() - 48.) / 24.) * smooth((rect.width() - 205.) / 130.),
+        );
         pages::toast(c, m);
     } else {
-        c.origin.y = rect.center().y - 24.;
-        pages::compact(c, m, rect.width());
+        if m.prefs.vertical {
+            c.origin.x = rect.center().x - 24.;
+            let height = m.prefs.compact_size(m.playing()).y;
+            c.origin.y = rect.center().y - height / 2.;
+            c.paint
+                .set_opacity(alpha * smooth((rect.height() - 84.) / (height - 84.)));
+            pages::vertical(c, m, height);
+        } else {
+            c.origin.y = rect.center().y - 24.;
+            pages::compact(c, m, rect.width());
+        }
         if c.click && !m.nav.open {
             m.tap();
         }

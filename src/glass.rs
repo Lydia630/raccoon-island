@@ -1,3 +1,4 @@
+use crate::desktop::Edge;
 use anyhow::{Result, anyhow, ensure};
 use eframe::{
     egui::{self, Rect, vec2},
@@ -18,7 +19,7 @@ void main() {
 pub struct Material {
     pub rect: Rect,
     pub corner: f32,
-    pub shoulder: f32,
+    pub edge: Option<Edge>,
     pub optics: [f32; 4],
     pub tint: [f32; 4],
     pub accent: [f32; 3],
@@ -206,7 +207,7 @@ impl Glass {
     }
     pub fn paint(&self, painter: &egui::Painter, m: Material) {
         let glass = self.clone();
-        let rect = m.rect.expand2(vec2(72., 28.));
+        let rect = m.rect.expand2(vec2(72., 44.));
         let callback = egui_glow::CallbackFn::new(move |info, p| {
             let key = FrameKey {
                 material: m,
@@ -233,9 +234,11 @@ impl Glass {
             cache.capture(p, &info, key);
         });
         // Keep shader UVs stable while skipping fully transparent shadow margins.
-        let mut clip = m.rect.expand2(vec2(28. + m.shoulder, 28.));
+        let mut clip = m.rect.expand(if m.edge.is_some() { 44. } else { 28. });
         if m.optics[3] > 0.001 {
             clip.max.x = rect.max.x;
+        } else if m.optics[3] < -0.001 {
+            clip.min.x = rect.min.x;
         }
         painter.with_clip_rect(clip).add(egui::PaintCallback {
             rect,
@@ -246,9 +249,16 @@ impl Glass {
         unsafe {
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
+            let edge = match m.edge {
+                None => 0.,
+                Some(Edge::Top) => 1.,
+                Some(Edge::Bottom) => -1.,
+                Some(Edge::Left) => 2.,
+                Some(Edge::Right) => -2.,
+            };
             gl.uniform_4_f32_slice(
                 self.slots[0].as_ref(),
-                &[m.rect.width(), m.rect.height(), m.corner, m.shoulder],
+                &[m.rect.width(), m.rect.height(), m.corner, edge],
             );
             gl.uniform_4_f32_slice(self.slots[1].as_ref(), &m.optics);
             gl.uniform_4_f32_slice(self.slots[2].as_ref(), &m.tint);

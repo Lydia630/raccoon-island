@@ -1,6 +1,6 @@
 in vec2 uv;
 out vec4 frag;
-uniform vec4 box;  // width, height, corner radius, notch shoulder
+uniform vec4 box;  // width, height, corner radius, notch edge (+/-1 top/bottom, +/-2 left/right)
 uniform vec4 optics; // pointer x/y, glint position, orb separation
 uniform vec4 tint;
 uniform vec3 accent;
@@ -13,15 +13,21 @@ float capsule(vec2 p, vec2 halfSize, float r) {
 float surface(vec2 p) {
     vec2 halfSize=box.xy*0.5;
     float d=capsule(p,halfSize,box.z);
-    if(box.w>0.0 && p.y<0.0) {
-        vec2 q=vec2(abs(p.x)-halfSize.x, p.y+halfSize.y);
-        d=q.y<box.w && q.x>0.0 ? box.w-length(q-vec2(box.w)) : q.x;
-        if (q.x>box.w && q.y<box.w) d=length(q-vec2(box.w,0.));
-        d=max(d,-q.y);
+    if(box.w!=0.0) {
+        vec2 local=abs(box.w)==2.0 ? p.yx : p;
+        vec2 size=abs(box.w)==2.0 ? halfSize.yx : halfSize;
+        local.y*=sign(box.w);
+        if(local.y<0.0) {
+            const float shoulder=16.0;
+            vec2 q=vec2(abs(local.x)-size.x, local.y+size.y);
+            d=q.y<shoulder && q.x>0.0 ? shoulder-length(q-vec2(shoulder)) : q.x;
+            if (q.x>shoulder && q.y<shoulder) d=length(q-vec2(shoulder,0.));
+            d=max(d,-q.y);
+        }
     }
-    if(optics.w>0.001) {
-        float w=optics.w;
-        float orb=length(p-vec2(halfSize.x+28.0*w,0.0))-18.0*w;
+    if(abs(optics.w)>0.001) {
+        float w=abs(optics.w);
+        float orb=length(p-vec2(sign(optics.w)*(halfSize.x+28.0*w),0.0))-18.0*w;
         float blend=clamp(0.5+0.5*(orb-d)/17.0,0.,1.);
         d=mix(orb,d,blend)-17.0*blend*(1.0-blend);
     }
@@ -29,7 +35,7 @@ float surface(vec2 p) {
 }
 
 void main() {
-    vec2 p=(uv-0.5)*(box.xy+vec2(144.,56.));
+    vec2 p=(uv-0.5)*(box.xy+vec2(144.,88.));
     float d=surface(p);
     float aa=max(0.32,0.6*fwidth(d));
     vec2 gradient=vec2(dFdx(d),-dFdy(d));

@@ -1,5 +1,6 @@
+use crate::preferences::{Position, Preferences};
 use anyhow::{Result, bail, ensure};
-use eframe::egui::{Context, Pos2, Rect, pos2};
+use eframe::egui::{Context, Pos2, Rect, Vec2, pos2, vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     sync::{
@@ -99,10 +100,61 @@ impl Outline {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Edge {
+    pub fn attached(prefs: &Preferences) -> Option<Self> {
+        if !prefs.notch {
+            return None;
+        }
+        let p = prefs.position().fraction();
+        match (prefs.vertical, p.x, p.y) {
+            (true, 0., _) => Some(Self::Left),
+            (true, 1., _) => Some(Self::Right),
+            (false, _, 0.) => Some(Self::Top),
+            (false, _, 1.) => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+
+    // The shape generator works in top-notch coordinates. Rotate its spans
+    // as a group so the input, compositor blur and visible edge stay aligned.
+    fn append(self, mut outline: Outline, regions: &mut Vec<Rectangle>) {
+        if self == Self::Top {
+            outline.append(regions);
+            return;
+        }
+        let (x, y) = (outline.x, outline.y);
+        outline.x = 0;
+        outline.y = 0;
+        if matches!(self, Self::Left | Self::Right) {
+            std::mem::swap(&mut outline.w, &mut outline.h);
+        }
+        outline.append(regions);
+        for span in regions {
+            if matches!(self, Self::Bottom | Self::Right) {
+                span.y = outline.h as i16 - span.y - span.height as i16;
+            }
+            if matches!(self, Self::Left | Self::Right) {
+                std::mem::swap(&mut span.x, &mut span.y);
+                std::mem::swap(&mut span.width, &mut span.height);
+            }
+            span.x += x;
+            span.y += y;
+        }
+    }
+}
+
 pub struct Contour {
     pub rect: Rect,
     pub corner: f32,
-    pub shoulder: f32,
+    pub edge: Option<Edge>,
     pub orb: Option<Rect>,
     pub pet: Option<Rect>,
 }
@@ -228,6 +280,12 @@ impl PointerWatch {
     }
 }
 
+struct Monitor {
+    name: String,
+    bounds: Rect,
+    period: f64,
+}
+
 pub struct Desktop {
     conn: Arc<RustConnection>,
     changes: Receiver<()>,
@@ -240,7 +298,10 @@ pub struct Desktop {
     root: Window,
     atoms: Atoms,
     cm: Atom,
-    previous: Option<[Outline; 3]>,
+    previous: Option<([Outline; 3], Option<Edge>)>,
+    monitors: Vec<Monitor>,
+    active_bounds: Rect,
+    pub origin: Pos2,
     pub composited: bool,
     pub hidden: bool,
 }
@@ -283,6 +344,9 @@ impl Desktop {
             atoms,
             cm,
             previous: None,
+            monitors: Vec::new(),
+            active_bounds: Rect::NOTHING,
+            origin: Pos2::ZERO,
             composited: true,
             hidden: false,
         };
@@ -476,28 +540,112 @@ impl Desktop {
             .find(|m| m.id == current)
             .map_or(DEFAULT_PERIOD, frame_period))
     }
-    fn primary(&mut self) -> Result<(i32, i32)> {
-        if let Ok(outputs) = self.conn.randr_get_monitors(self.root, true)?.reply()
-            && let Some(m) = outputs
-                .monitors
-                .iter()
-                .find(|m| m.primary)
-                .or_else(|| outputs.monitors.first())
-        {
-            self.frame_period = m
-                .outputs
-                .first()
-                .and_then(|&id| self.period(id).ok())
-                .unwrap_or(DEFAULT_PERIOD);
-            return Ok((m.x as i32 + m.width as i32 / 2, m.y as i32));
+    fn monitors(&self) -> Result<Vec<Monitor>> {
+        let mut monitors = Vec::new();
+        if let Ok(mut outputs) = self.conn.randr_get_monitors(self.root, true)?.reply() {
+            outputs.monitors.sort_by_key(|m| !m.primary);
+            for m in outputs.monitors {
+                let name = self.conn.get_atom_name(m.name)?.reply()?.name;
+                monitors.push(Monitor {
+                    name: String::from_utf8_lossy(&name).into_owned(),
+                    bounds: Rect::from_min_size(
+                        pos2(m.x as f32, m.y as f32),
+                        vec2(m.width as f32, m.height as f32),
+                    ),
+                    period: m
+                        .outputs
+                        .first()
+                        .and_then(|&id| self.period(id).ok())
+                        .unwrap_or(DEFAULT_PERIOD),
+                });
+            }
         }
-        self.frame_period = DEFAULT_PERIOD;
-        Ok((
-            self.conn.get_geometry(self.root)?.reply()?.width as i32 / 2,
-            0,
-        ))
+        if monitors.is_empty() {
+            let root = self.conn.get_geometry(self.root)?.reply()?;
+            monitors.push(Monitor {
+                name: "root".into(),
+                bounds: Rect::from_min_size(
+                    Pos2::ZERO,
+                    vec2(root.width as f32, root.height as f32),
+                ),
+                period: DEFAULT_PERIOD,
+            });
+        }
+        Ok(monitors)
     }
-    pub fn refresh(&mut self, now: f64) -> Result<()> {
+    fn monitor(&self, position: &Position) -> &Monitor {
+        self.monitors
+            .iter()
+            .find(|m| m.name == position.display)
+            .unwrap_or(&self.monitors[0])
+    }
+    pub fn pointer(&self) -> Result<Pos2> {
+        let p = self.conn.query_pointer(self.root)?.reply()?;
+        Ok(pos2(p.root_x as f32, p.root_y as f32))
+    }
+    pub fn dragged_position(&self, pointer: Pos2, rect: Rect, scale: f32) -> Position {
+        let monitor = self
+            .monitors
+            .iter()
+            .min_by(|a, b| {
+                a.bounds
+                    .distance_to_pos(pointer)
+                    .total_cmp(&b.bounds.distance_to_pos(pointer))
+            })
+            .unwrap();
+        let room = (monitor.bounds.size() - rect.size()).max(Vec2::splat(1.));
+        let offset = rect.min - monitor.bounds.min;
+        let fraction = |p: f32, span: f32| {
+            if p <= 8. * scale {
+                0.
+            } else if span - p <= 8. * scale {
+                1.
+            } else {
+                p / span
+            }
+        };
+        Position {
+            display: monitor.name.clone(),
+            x: fraction(offset.x, room.x),
+            y: fraction(offset.y, room.y),
+        }
+    }
+    pub fn place(&mut self, prefs: &Preferences, ctx: &Context) -> Result<()> {
+        let position = prefs.position();
+        let monitor = self.monitor(position);
+        let scale = ctx.pixels_per_point();
+        let size = ctx.screen_rect().size() * scale;
+        let origin = monitor.bounds.min + (monitor.bounds.size() - size) * position.fraction();
+        let origin = pos2(origin.x.round(), origin.y.round());
+        let period = monitor.period;
+        let bounds = monitor.bounds;
+        self.frame_period = period;
+        let changed_display = self.active_bounds != bounds;
+        if changed_display {
+            self.active_bounds = bounds;
+            self.check_at = 0.;
+        }
+        let moved = self.origin != origin;
+        if moved {
+            self.conn.configure_window(
+                self.win,
+                &ConfigureWindowAux::new()
+                    .x(origin.x as i32)
+                    .y(origin.y as i32)
+                    .stack_mode(StackMode::ABOVE),
+            )?;
+            self.conn.flush()?;
+            self.origin = origin;
+        }
+        if changed_display || moved {
+            let compact = prefs.compact_size(false);
+            let center =
+                bounds.min + (prefs.offset(bounds.size() / scale, compact) + compact * 0.5) * scale;
+            self.focus.lock().unwrap().position = (center.x as i32, center.y as i32);
+        }
+        Ok(())
+    }
+    pub fn refresh(&mut self, now: f64, prefs: &Preferences, ctx: &Context) -> Result<()> {
         let event = self.changes.try_recv();
         if event == Err(TryRecvError::Disconnected) {
             self.check_interval = POLL_INTERVAL;
@@ -507,24 +655,15 @@ impl Desktop {
             return Ok(());
         }
         self.check_at = now + POLL_INTERVAL;
-        let (center, y) = self.primary()?;
+        self.monitors = self.monitors()?;
         let geometry = self.conn.get_geometry(self.win)?;
         let compositor = self.conn.get_selection_owner(self.cm)?;
         let geometry = geometry.reply()?;
         let composited = compositor.reply()?.owner != 0;
-        let x = center - geometry.width as i32 / 2;
-        if (geometry.x as i32, geometry.y as i32) != (x, y) {
-            self.conn.configure_window(
-                self.win,
-                &ConfigureWindowAux::new()
-                    .x(x)
-                    .y(y)
-                    .stack_mode(StackMode::ABOVE),
-            )?;
-        }
+        self.origin = pos2(geometry.x as f32, geometry.y as f32);
+        self.place(prefs, ctx)?;
         let hidden = {
             let mut focus = self.focus.lock().unwrap();
-            focus.position = (center, y);
             focus.changed()?;
             focus.covered
         };
@@ -548,16 +687,23 @@ impl Desktop {
             [Outline::default(); 3]
         } else {
             [
-                Outline::pixels(c.rect, scale, c.corner, c.shoulder),
+                Outline::pixels(
+                    c.rect,
+                    scale,
+                    c.corner,
+                    if c.edge.is_some() { 16. } else { 0. },
+                ),
                 c.orb.map(round).unwrap_or_default(),
                 c.pet.map(round).unwrap_or_default(),
             ]
         };
-        if self.previous == Some(outlines) {
+        if self.previous == Some((outlines, c.edge)) {
             return Ok(());
         }
         let mut regions = Vec::new();
-        outlines[0].append(&mut regions);
+        c.edge
+            .unwrap_or(Edge::Top)
+            .append(outlines[0], &mut regions);
         outlines[1].append(&mut regions);
         self.conn.shape_rectangles(
             SO::SET,
@@ -585,7 +731,7 @@ impl Desktop {
                 .shape_mask(SO::SET, SK::BOUNDING, self.win, 0, 0, x11rb::NONE)?;
         }
         self.conn.flush()?;
-        self.previous = Some(outlines);
+        self.previous = Some((outlines, c.edge));
         Ok(())
     }
     fn blur(&self, regions: &[Rectangle]) -> Result<()> {

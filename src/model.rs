@@ -5,7 +5,7 @@ use crate::{
     services::{Event, Power, Services, Track},
 };
 use anyhow::Result;
-use eframe::egui::{Context, Vec2, vec2};
+use eframe::egui::{Context, vec2};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -30,6 +30,7 @@ pub const PAGES: [Page; 5] = [
 pub enum Panel {
     #[default]
     Appearance,
+    Placement,
     Reminders,
     Messages,
     Extras,
@@ -139,7 +140,7 @@ impl Model {
         plugins.reload(&store.plugins, &prefs, 0.)?;
         let services = Services::start(ctx, prefs.notifications, watch);
         Ok(Self {
-            motion: Motion::new(prefs.width as f32),
+            motion: Motion::new(prefs.compact_size(false)),
             prefs,
             desk: crate::tools::Desk::open(store.plugins.with_file_name("workbench.json"))?,
             store,
@@ -228,10 +229,7 @@ impl Model {
         } else if self.alerts.current.is_some() {
             vec2(344., 76.)
         } else {
-            Vec2::new(
-                self.prefs.width.max(if self.playing() { 242 } else { 164 }) as f32,
-                48.,
-            )
+            self.prefs.compact_size(self.playing())
         };
         Target {
             size,

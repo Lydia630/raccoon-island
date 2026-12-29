@@ -38,28 +38,70 @@ fn head_pose(c: &Canvas<'_>, m: &Model, w: f32) -> Head {
     }
 }
 
+fn playing_title(m: &Model) -> Option<&str> {
+    let track = m
+        .song
+        .as_ref()
+        .filter(|s| s.playing && m.timer.end.is_none())?;
+    Some(
+        m.lyrics
+            .as_ref()
+            .and_then(|l| l.current(m.song_position))
+            .unwrap_or(&track.title),
+    )
+}
+
+fn compact_time(m: &Model) -> String {
+    if m.timer.end.is_some() {
+        clock(m.timer.seconds(m.now))
+    } else {
+        Local::now().format("%H:%M").to_string()
+    }
+}
+
 pub fn compact(c: &Canvas<'_>, m: &Model, w: f32) {
     let y = 24.;
     c.head([29., y], head_pose(c, m, 36.));
-    if let Some(track) = m
-        .song
-        .as_ref()
-        .filter(|s| s.playing && m.timer.end.is_none())
-    {
-        let text = m
-            .lyrics
-            .as_ref()
-            .and_then(|l| l.current(m.song_position))
-            .unwrap_or(&track.title);
+    if let Some(text) = playing_title(m) {
         c.label(text, [56., y, 15., w - 118.], c.theme.text);
     } else {
-        let label = if m.timer.end.is_some() {
-            clock(m.timer.seconds(m.now))
-        } else {
-            Local::now().format("%H:%M").to_string()
-        };
-        c.centered(&label, [w * 0.5 - 2., y, 19.], c.theme.text);
+        c.centered(&compact_time(m), [w * 0.5 - 2., y, 19.], c.theme.text);
     }
+    spectrum(c, m, [w - 55., y, 6.]);
+}
+
+pub fn vertical(c: &Canvas<'_>, m: &Model, h: f32) {
+    c.head([24., 29.], head_pose(c, m, 36.));
+    let y = h * 0.5;
+    if let Some(text) = playing_title(m) {
+        let rows = ((h - 104.) / 18.) as usize;
+        let letters = text.chars().filter(|ch| !ch.is_whitespace());
+        let length = letters.clone().take(rows + 1).count();
+        let count = length.min(rows);
+        let top = y - (count as f32 - 1.) * 9.;
+        for (i, ch) in letters.take(count).enumerate() {
+            let ch = if i + 1 == count && length > rows {
+                '…'
+            } else {
+                ch
+            };
+            c.centered(
+                ch.encode_utf8(&mut [0; 4]),
+                [24., top + 18. * i as f32, 15.],
+                c.theme.text,
+            );
+        }
+    } else if let Some((upper, lower)) = compact_time(m).split_once(':') {
+        c.centered(upper, [24., y - 17., 21.], c.theme.text);
+        for x in [21., 27.] {
+            c.paint.circle_filled(c.pt([x, y]), 1.35, c.theme.accent);
+        }
+        c.centered(lower, [24., y + 17., 21.], c.theme.text);
+    }
+    spectrum(c, m, [9., h - 28., 4.5]);
+}
+
+fn spectrum(c: &Canvas<'_>, m: &Model, [x, y, step]: [f32; 3]) {
     for (i, len) in [6., 12., 19., 9., 16., 10., 5.].iter().enumerate() {
         let amp = if m.playing() && m.prefs.motion {
             0.78 + 0.38 * (m.now as f32 * 8. + i as f32 * 1.9).sin()
@@ -88,7 +130,7 @@ pub fn compact(c: &Canvas<'_>, m: &Model, w: f32) {
         } else {
             Color32::from_rgb(106, 200, 248)
         };
-        c.fill([w - 55. + i as f32 * 6., y - h * 0.5, 3., h], 2, color);
+        c.fill([x + i as f32 * step, y - h * 0.5, 3., h], 2, color);
     }
 }
 
@@ -132,6 +174,41 @@ pub fn toast(c: &Canvas<'_>, m: &mut Model) {
     }
 }
 
+pub fn drag_area(rect: Rect) -> Rect {
+    Rect::from_min_size(rect.min, vec2(204., 50.))
+}
+
+fn position_lock(c: &Canvas<'_>, locked: bool) -> bool {
+    let clicked = c.hit([209., 14., 32., 32.]);
+    let color = if locked { c.theme.dim } else { c.theme.accent };
+    let stroke = Stroke::new(1.65_f32, color);
+    let center = c.pt([225., 29.]);
+    let mut shackle: Vec<_> = (0..=10)
+        .map(|i| {
+            let angle = TAU * (0.5 + i as f32 / 20.);
+            center + vec2(4.3 * angle.cos(), -2. + 4.3 * angle.sin())
+        })
+        .collect();
+    if !locked {
+        for p in &mut shackle {
+            *p += vec2(7., -1.);
+        }
+    }
+    shackle.insert(0, pos2(shackle[0].x, center.y));
+    if locked {
+        shackle.push(center + vec2(4.3, 0.));
+    }
+    c.paint.add(Shape::line(shackle, stroke));
+    c.paint.rect_stroke(
+        c.rect([218.5, 28.5, 13., 9.5]),
+        2.5,
+        stroke,
+        StrokeKind::Middle,
+    );
+    c.paint.circle_filled(c.pt([225., 33.]), 1.25, color);
+    clicked
+}
+
 pub fn header(c: &Canvas<'_>, m: &mut Model) -> bool {
     if let Some(a) = &m.alerts.current {
         let (title, _) = contents(a, m.prefs.private || m.prefs.presentation);
@@ -140,12 +217,29 @@ pub fn header(c: &Canvas<'_>, m: &mut Model) -> bool {
         } else {
             c.theme.accent
         };
-        c.fill([17., 13., 225., 34.], 17, c.ink(0.08));
+        c.fill([17., 13., 187., 34.], 17, c.ink(0.08));
         c.icon(&a.icon, [35., 30., 18.], color);
-        c.label(title, [51., 30., 14., 154.], color);
-        if c.tool("close", [225., 30.], c.theme.dim) {
+        c.label(title, [51., 30., 14., 116.], color);
+        if c.tool("close", [187., 30.], c.theme.dim) {
             m.alerts.dismiss();
         }
+    } else if c.hover([209., 14., 32., 32.]) {
+        c.label(
+            if m.prefs.locked {
+                "解锁位置"
+            } else {
+                "锁定当前位置"
+            },
+            [26., 30., 13., 174.],
+            c.theme.accent,
+        );
+    } else if !m.prefs.locked && (m.nav.page == Page::Settings || c.hover([0., 0., 204., 50.])) {
+        for x in [29., 35.] {
+            for y in [24., 30., 36.] {
+                c.paint.circle_filled(c.pt([x, y]), 1.5, c.theme.accent);
+            }
+        }
+        c.label("拖动这里移动", [49., 30., 13., 150.], c.theme.accent);
     } else {
         let now = Local::now();
         let day = ["一", "二", "三", "四", "五", "六", "日"]
@@ -165,7 +259,10 @@ pub fn header(c: &Canvas<'_>, m: &mut Model) -> bool {
             c.theme.dim,
         );
     }
-    let mut consumed = false;
+    let mut consumed = position_lock(c, m.prefs.locked);
+    if consumed {
+        m.prefs.locked = !m.prefs.locked;
+    }
     if let Some(b) = m.power.battery {
         c.icon(
             "battery",

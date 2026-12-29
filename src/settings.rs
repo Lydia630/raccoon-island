@@ -3,7 +3,7 @@ use crate::{
     art::{CORAL, Canvas, WHITE},
     model::{Model, Navigation, Page, Panel, Slider},
     pages::open_path,
-    preferences::{Preferences, Skin},
+    preferences::{Position, Preferences, Skin},
     tools::button,
 };
 use eframe::egui::{Color32, Stroke, StrokeKind, ViewportCommand};
@@ -70,7 +70,15 @@ fn appearance_sliders(c: &Canvas<'_>, m: &mut Model) {
 
 fn width_slider(c: &Canvas<'_>, m: &mut Model) {
     let p = &mut m.prefs;
-    c.label("收起宽度", [25., 210., 14., 82.], c.theme.text);
+    c.label(
+        if p.vertical {
+            "收起高度"
+        } else {
+            "收起宽度"
+        },
+        [25., 210., 14., 82.],
+        c.theme.text,
+    );
     if let Some(t) = slider_input(c, &mut m.nav, Slider::Width, 210.) {
         p.width = 164 + (158. * t).round() as u16;
     }
@@ -170,6 +178,65 @@ fn appearance(c: &Canvas<'_>, m: &mut Model) {
     if toggle_row(c, [255., 274., 195.], "动态效果", m.prefs.motion) {
         m.prefs.motion = !m.prefs.motion;
     }
+}
+
+fn placement(c: &Canvas<'_>, p: &mut Preferences) {
+    if toggle(c, 115., "锁定位置", p.locked) {
+        p.locked = !p.locked;
+    }
+    let hint = if p.locked {
+        "解锁后，拖动收起的岛或面板左上角即可移动"
+    } else {
+        "拖到合适的位置，点上方的锁固定，重启后依然保留"
+    };
+    c.label(hint, [25., 140., 12., 425.], c.theme.dim);
+    c.label("收起方向", [25., 179., 14., 112.], c.theme.text);
+    for (i, name) in ["横向", "竖向"].into_iter().enumerate() {
+        let vertical = i == 1;
+        let x = 226. + i as f32 * 115.;
+        let b = [x, 161., 109., 36.];
+        let selected = p.vertical == vertical;
+        let color = if selected {
+            c.theme.accent
+        } else {
+            c.theme.dim
+        };
+        c.fill(
+            b,
+            16,
+            if selected {
+                color.gamma_multiply(0.14)
+            } else {
+                c.ink(0.055)
+            },
+        );
+        let (w, h) = if vertical { (8., 19.) } else { (19., 8.) };
+        c.fill([x + 33. - w / 2., 179. - h / 2., w, h], 4, color);
+        c.centered(name, [x + 69., 179., 13.], color);
+        if c.hit(b) {
+            p.vertical = vertical;
+        }
+    }
+    c.label("快速定位", [25., 222., 14., 110.], c.theme.text);
+    for (i, (text, x, y)) in [
+        ("顶部居中", 0.5, 0.),
+        ("左侧居中", 0., 0.5),
+        ("右侧居中", 1., 0.5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let left = 135. + i as f32 * 107.;
+        if button(c, text, [left, 222., 101.]) {
+            p.vertical = i != 0;
+            p.set_position(Position::preset(x, y));
+        }
+    }
+    c.label(
+        "横向和竖向分别记住位置，贴边时可使用刘海形态",
+        [25., 266., 12., 425.],
+        c.theme.dim,
+    );
 }
 
 fn reminders(c: &Canvas<'_>, m: &mut Model) {
@@ -319,22 +386,19 @@ fn extras(c: &Canvas<'_>, m: &mut Model) {
 }
 
 pub fn show(c: &Canvas<'_>, m: &mut Model) -> bool {
-    for (i, (title, tab)) in [
-        ("外观", Panel::Appearance),
-        ("提醒插件", Panel::Reminders),
-        ("通知与电池", Panel::Messages),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = 24. + i as f32 * 142.;
-        let b = [x, 54., 142., 34.];
+    for (title, tab, x, width) in [
+        ("外观", Panel::Appearance, 24., 94.),
+        ("位置", Panel::Placement, 118., 94.),
+        ("提醒插件", Panel::Reminders, 212., 110.),
+        ("通知与电池", Panel::Messages, 322., 128.),
+    ] {
+        let b = [x, 54., width, 34.];
         if m.nav.panel == tab {
             c.fill(b, 17, c.ink(0.13));
         }
         c.centered(
             title,
-            [x + 71., 71., 14.],
+            [x + width / 2., 71., 14.],
             if m.nav.panel == tab {
                 c.theme.text
             } else {
@@ -348,6 +412,7 @@ pub fn show(c: &Canvas<'_>, m: &mut Model) -> bool {
     }
     match m.nav.panel {
         Panel::Appearance => appearance(c, m),
+        Panel::Placement => placement(c, &mut m.prefs),
         Panel::Reminders => reminders(c, m),
         Panel::Messages => messages(c, m),
         Panel::Extras => extras(c, m),

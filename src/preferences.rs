@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use eframe::egui::{Vec2, vec2};
 use rustix::fs::inotify::{self, ReadFlags, WatchFlags};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,10 +29,37 @@ pub enum Spectrum {
     Dots,
 }
 
+// Fractions of the space left after laying out the island, not X11 root pixels.
+// Presets follow the primary display. Dragging binds the position to a monitor.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct Position {
+    pub display: String,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Position {
+    pub fn preset(x: f32, y: f32) -> Self {
+        Self {
+            display: String::new(),
+            x,
+            y,
+        }
+    }
+
+    pub fn fraction(&self) -> Vec2 {
+        vec2(self.x.clamp(0., 1.), self.y.clamp(0., 1.))
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Preferences {
     pub width: u16,
+    pub locked: bool,
+    pub vertical: bool,
+    pub horizontal_position: Position,
+    pub vertical_position: Position,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transparency: Option<u8>,
     pub skin: Skin,
@@ -53,6 +81,10 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             width: 196,
+            locked: true,
+            vertical: false,
+            horizontal_position: Position::preset(0.5, 0.),
+            vertical_position: Position::preset(1., 0.5),
             transparency: None,
             skin: Skin::Glass,
             notch: false,
@@ -67,6 +99,44 @@ impl Default for Preferences {
             spectrum: Spectrum::default(),
             skin_override: None,
             intervals: BTreeMap::new(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn position(&self) -> &Position {
+        if self.vertical {
+            &self.vertical_position
+        } else {
+            &self.horizontal_position
+        }
+    }
+
+    pub fn set_position(&mut self, position: Position) {
+        if self.vertical {
+            self.vertical_position = position;
+        } else {
+            self.horizontal_position = position;
+        }
+    }
+
+    pub fn offset(&self, area: Vec2, size: Vec2) -> Vec2 {
+        let position = self.position();
+        let fraction = position.fraction();
+        let offset = (area - size) * fraction;
+        if position.display.is_empty() && !self.notch {
+            offset + (Vec2::splat(0.5) - fraction) * 48.
+        } else {
+            offset
+        }
+    }
+
+    pub fn compact_size(&self, playing: bool) -> Vec2 {
+        let length = self.width.max(if playing { 242 } else { 164 }) as f32;
+        if self.vertical {
+            vec2(48., length)
+        } else {
+            vec2(length, 48.)
         }
     }
 }
