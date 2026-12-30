@@ -532,10 +532,12 @@ impl Island {
         }
         let target = self.model.target();
         let target_height = target.size.y;
-        let active = self
-            .model
-            .motion
-            .advance(target, now, self.model.prefs.motion);
+        // A native icon has no visible capsule to expand from. Present the
+        // complete panel on its first frame without moving the anchor.
+        let animate_size =
+            self.model.prefs.motion && !(cfg!(not(target_os = "linux")) && self.model.prefs.tray);
+        let active = self.model.motion.advance(target, now, animate_size)
+            || (self.model.prefs.motion && now - self.model.motion.changed < 0.29);
         self.fit_surface(ctx, target_height, active);
         let contour = self.contour(ctx);
         let editing = self.model.desk.editing.is_some();

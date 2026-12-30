@@ -55,6 +55,7 @@ struct Plugin {
     render: fn(&Canvas<'_>, &mut Model),
 }
 use Kind::*;
+#[cfg(not(target_os = "linux"))]
 pub fn targets() -> impl Iterator<Item = (Kind, &'static str)> {
     PLUGINS.iter().map(|p| (p.kind, p.title))
 }

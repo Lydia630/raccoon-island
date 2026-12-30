@@ -101,6 +101,9 @@ impl Sample {
     pub(super) fn read() -> Result<Self> {
         // Reuse one host port across samples, rather than acquiring a new send right per tick.
         static HOST: OnceLock<libc::mach_port_t> = OnceLock::new();
+        // libc recommends mach2 for this binding. Keep the existing libc ABI
+        // alongside the host_statistics calls until migrating them together.
+        #[allow(deprecated)]
         let host = *HOST.get_or_init(|| unsafe { libc::mach_host_self() });
         let mut cpu = [0i32; 4];
         let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
