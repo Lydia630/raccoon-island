@@ -306,6 +306,9 @@ fn reminders(c: &Canvas<'_>, m: &mut Model) {
 
 fn messages(c: &Canvas<'_>, m: &mut Model) {
     let p = &mut m.prefs;
+    #[cfg(not(target_os = "linux"))]
+    c.label("仅支持应用自身的提醒", [25., 123., 14., 420.], c.theme.dim);
+    #[cfg(target_os = "linux")]
     if toggle(c, 123., "接收应用通知", p.notifications) {
         p.notifications = !p.notifications;
         if m.services.monitor.send(p.notifications).is_err() {
@@ -331,7 +334,9 @@ fn messages(c: &Canvas<'_>, m: &mut Model) {
             m.alerts.push(a);
         }
     }
-    let status = if !p.notifications {
+    let status = if !cfg!(target_os = "linux") {
+        "系统通知读取暂不可用"
+    } else if !p.notifications {
         "已关闭应用通知"
     } else if m.listening {
         "仅保留最近 30 条，退出后清空"
@@ -411,6 +416,8 @@ pub fn show(c: &Canvas<'_>, m: &mut Model) -> bool {
         Panel::Reminders => reminders(c, m),
         Panel::Messages => messages(c, m),
         Panel::Extras => extras(c, m),
+        #[cfg(not(target_os = "linux"))]
+        Panel::Shortcuts => crate::shortcuts::settings(c, m),
     }
     let foot = m
         .storage_error
@@ -425,7 +432,24 @@ pub fn show(c: &Canvas<'_>, m: &mut Model) -> bool {
     if let Some(error) = foot {
         c.label(error, [124., 290., 11., 249.], CORAL);
     }
-    if button(c, "交互与特效", [177., 312., 120.]) {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let label = if m.prefs.tray {
+            "恢复悬浮"
+        } else if cfg!(windows) {
+            "切至托盘"
+        } else {
+            "切至菜单栏"
+        };
+        if button(c, label, [127., 337., 106.]) {
+            m.prefs.tray = !m.prefs.tray;
+        }
+        if button(c, "快捷键", [243., 337., 102.]) {
+            m.nav.panel = Panel::Shortcuts;
+            m.nav.scroll = 0;
+        }
+    }
+    if button(c, "交互与特效", [177., 305., 120.]) {
         m.nav.panel = Panel::Extras;
     }
     c.icon("power", [37., 312., 16.], c.theme.dim);

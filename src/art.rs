@@ -5,7 +5,9 @@ use eframe::egui::{
     text::{LayoutJob, TextWrapping},
     *,
 };
-use std::{fs, process::Command};
+use std::fs;
+#[cfg(target_os = "linux")]
+use std::process::Command;
 
 pub const GOLD: Color32 = Color32::from_rgb(255, 211, 136);
 pub const ICE: Color32 = Color32::from_rgb(147, 238, 228);
@@ -69,6 +71,18 @@ impl Skin {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn font(pattern: &str) -> Option<FontData> {
+    if pattern.starts_with("Lato") {
+        return None;
+    }
+    #[cfg(windows)]
+    let path = std::path::PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts/msyh.ttc");
+    #[cfg(target_os = "macos")]
+    let path = "/System/Library/Fonts/PingFang.ttc";
+    fs::read(path).ok().map(FontData::from_owned)
+}
+#[cfg(target_os = "linux")]
 fn font(pattern: &str) -> Option<FontData> {
     let path = Command::new("fc-match")
         .args(["-f", "%{file}", pattern])

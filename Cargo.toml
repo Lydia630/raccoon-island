@@ -9,14 +9,91 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 regex = "1"
 url = "2"
-dbus = "0.9"
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11"] }
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
 ical = { version = "0.11", default-features = false, features = ["ical"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
-rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Controls",
+    "Win32_System_Threading",
+    "Win32_Security",
+] }
+windows = { version = "0.58", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Devices_Enumeration",
+    "Devices_Bluetooth",
+    "Win32_Foundation",
+    "Win32_System_WinRT",
+    "Win32_System_Com",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Power",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+    "Win32_Storage_FileSystem",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+global-hotkey = "0.7"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSPasteboard",
+    "objc2-core-foundation",
+    "NSRunningApplication",
+    "NSApplication",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSResponder",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+    "NSGraphics",
+    "block2",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSGeometry",
+    "NSString",
+    "NSArray",
+    "NSEnumerator",
+    "NSObject",
+    "NSRange",
+] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+notify = "8"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+eframe = { version = "0.31.1", default-features = false, features = ["x11"] }
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 x11rb = { version = "0.13", features = ["shape", "randr", "xfixes"] }
 

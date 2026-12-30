@@ -34,6 +34,8 @@ pub enum Panel {
     Reminders,
     Messages,
     Extras,
+    #[cfg(not(target_os = "linux"))]
+    Shortcuts,
 }
 
 pub struct Timer {
@@ -100,6 +102,7 @@ pub struct Navigation {
     pub panel: Panel,
     pub open: bool,
     pub pinned: bool,
+    pub explicit: bool,
     fold_at: Option<f64>,
     pub tap: Option<f64>,
     pub scroll: usize,
@@ -108,6 +111,12 @@ pub struct Navigation {
 }
 pub struct Model {
     pub prefs: Preferences,
+    #[cfg(not(target_os = "linux"))]
+    pub hotkey_errors: std::collections::BTreeMap<String, String>,
+    #[cfg(not(target_os = "linux"))]
+    pub recording: Option<String>,
+    #[cfg(not(target_os = "linux"))]
+    pub pending_binding: Option<(String, String)>,
     pub nav: Navigation,
     pub motion: Motion,
     pub store: Store,
@@ -138,6 +147,12 @@ impl Model {
         Ok(Self {
             motion: Motion::new(prefs.compact_size(false)),
             prefs,
+            #[cfg(not(target_os = "linux"))]
+            hotkey_errors: Default::default(),
+            #[cfg(not(target_os = "linux"))]
+            recording: None,
+            #[cfg(not(target_os = "linux"))]
+            pending_binding: None,
             desk: crate::tools::Desk::open(store.plugins.with_file_name("workbench.json"))?,
             store,
             plugins,
@@ -183,6 +198,11 @@ impl Model {
     pub fn fold(&mut self) {
         self.desk.editing = None;
         self.nav.open = false;
+        self.nav.explicit = false;
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.recording = None;
+        }
         self.nav.fold_at = None;
         self.nav.pinned = false;
         self.nav.tap = None;
@@ -212,12 +232,7 @@ impl Model {
     }
     pub fn target(&self) -> Target {
         let size = if self.nav.open {
-            match self.nav.page {
-                Page::Tools => vec2(474., 362.),
-                Page::Settings => vec2(474., 338.),
-                Page::Inbox | Page::Shelf => vec2(474., 292.),
-                _ => vec2(474., 244.),
-            }
+            vec2(474., 362.)
         } else if self.alerts.current.is_some() {
             vec2(344., 76.)
         } else {
@@ -239,6 +254,7 @@ impl Model {
         if inside
             || down
             || !n.open
+            || n.explicit
             || n.pinned
             || n.page == Page::Settings
             || self.desk.editing.is_some()

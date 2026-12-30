@@ -1,10 +1,13 @@
 use super::*;
+#[cfg(target_os = "linux")]
 use anyhow::ensure;
+#[cfg(target_os = "linux")]
 use std::{
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
+#[cfg(target_os = "linux")]
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -15,6 +18,7 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+#[cfg(target_os = "linux")]
 x11rb::atom_manager! {Names:Atoms{
     CLIPBOARD,TARGETS,UTF8_STRING,
     SECRET:b"x-kde-passwordManagerHint",
@@ -22,17 +26,20 @@ x11rb::atom_manager! {Names:Atoms{
     MIME:b"text/plain;charset=utf-8",
     _RACCOON_ISLAND_TEXT,
 }}
+#[cfg(target_os = "linux")]
 struct Subscription {
     conn: Arc<RustConnection>,
     win: Window,
     texts: mpsc::Receiver<String>,
 }
+#[cfg(target_os = "linux")]
 impl Drop for Subscription {
     fn drop(&mut self) {
         let _ = self.conn.destroy_window(self.win);
         let _ = self.conn.flush();
     }
 }
+#[cfg(target_os = "linux")]
 impl Subscription {
     fn new(ctx: eframe::egui::Context) -> Result<Self> {
         let (conn, i) = x11rb::connect(None)?;
@@ -94,12 +101,14 @@ impl Subscription {
         Ok(Self { conn, win, texts })
     }
 }
+#[cfg(target_os = "linux")]
 struct Request {
     owner: Window,
     stamp: Timestamp,
     started: Instant,
     target: Atom,
 }
+#[cfg(target_os = "linux")]
 impl Request {
     fn convert(&self, c: &RustConnection, win: Window, a: &Names) -> Result<()> {
         c.convert_selection(
@@ -156,6 +165,15 @@ impl Request {
         Ok((!s.trim().is_empty() && !s.contains('\0')).then_some(s))
     }
 }
+
+#[cfg(windows)]
+#[path = "clipboard/windows.rs"]
+mod native;
+#[cfg(target_os = "macos")]
+#[path = "clipboard/macos.rs"]
+mod native;
+#[cfg(not(target_os = "linux"))]
+use native::Subscription;
 
 #[derive(Default)]
 pub struct History {

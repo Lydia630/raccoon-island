@@ -1,0 +1,32 @@
+name: Desktop builds
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable test --release --locked
+      - if: runner.os == 'macOS'
+        run: bash packaging/macos/build.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --tool-path ./target/wix wix --version 5.0.2
+          ./packaging/windows/build.ps1 -Wix ./target/wix/wix.exe
+      - if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raccoon-Island-${{ runner.os }}
+          path: |
+            target/*.msi
+            target/*.zip
+          if-no-files-found: error

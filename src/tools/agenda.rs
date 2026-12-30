@@ -228,11 +228,13 @@ fn parse_event(properties: &[Property]) -> Option<Entry> {
 
 pub fn import(path: &Path, entries: &mut Vec<Entry>) -> Result<String> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
+    let mut opts = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut opts,
+        rustix::fs::OFlags::NONBLOCK.bits() as i32,
+    );
+    let f = opts.read(true).open(path)?;
     let meta = f.metadata()?;
     ensure!(
         meta.is_file() && meta.len() <= 2_097_152,

@@ -1,0 +1,24 @@
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Raccoon Island" Manufacturer="Raccoon Island contributors"
+           Version="$(Version)" UpgradeCode="C92148C3-E2D0-4491-BCF9-8163708D53D7"
+           Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Raccoon Island is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Raccoon Island">
+          <Component Id="Application" Guid="9545C46B-C26A-45D5-A838-F783032B375A">
+            <RegistryValue Root="HKCU" Key="Software\RaccoonIsland" Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <File Id="RaccoonExe" Source="$(Binary)" />
+            <File Source="THIRD-PARTY-NOTICES" />
+            <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="Raccoon Island" Target="[#RaccoonExe]" WorkingDirectory="INSTALLFOLDER" />
+            <RemoveFolder Id="RemoveApp" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Raccoon Island">
+      <ComponentRef Id="Application" />
+    </Feature>
+  </Package>
+</Wix>
