@@ -260,7 +260,15 @@ impl Shell {
                         && super::pointer()
                             .zip(self.icon_position())
                             .is_some_and(|(p, icon)| p.distance(icon) < 32.);
-                    if !tray_click && !model.nav.pinned && model.desk.editing.is_none() {
+                    let awaiting_permission = model.nav.page == crate::model::Page::Settings
+                        && model.notification_available
+                        && model.prefs.notifications
+                        && !model.listening;
+                    if !tray_click
+                        && !awaiting_permission
+                        && !model.nav.pinned
+                        && model.desk.editing.is_none()
+                    {
                         model.fold();
                     }
                     continue;

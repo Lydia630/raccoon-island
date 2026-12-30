@@ -541,6 +541,15 @@ impl Island {
         self.fit_surface(ctx, target_height, active);
         let contour = self.contour(ctx);
         let editing = self.model.desk.editing.is_some();
+        #[cfg(windows)]
+        if self.model.nav.open
+            && self.model.nav.page == Page::Settings
+            && self.model.nav.panel == model::Panel::Messages
+            && ctx.input(|i| i.pointer.primary_clicked())
+        {
+            // Windows presents the access prompt for the foreground UI thread.
+            self.desktop.text_focus(true)?;
+        }
         #[cfg(not(target_os = "linux"))]
         let recording = self.model.recording.is_some();
         self.render(ctx, &contour, moving);

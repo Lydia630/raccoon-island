@@ -68,6 +68,8 @@ pub struct Preferences {
     pub skin: Skin,
     pub notch: bool,
     pub motion: bool,
+    // Older Windows builds saved the Linux default without offering consent.
+    #[cfg_attr(windows, serde(rename = "windows_notifications"))]
     pub notifications: bool,
     pub private: bool,
     pub battery: bool,
@@ -92,7 +94,7 @@ impl Default for Preferences {
             skin: Skin::Glass,
             notch: false,
             motion: true,
-            notifications: true,
+            notifications: cfg!(target_os = "linux"),
             private: false,
             battery: true,
             presentation: false,
@@ -102,6 +104,23 @@ impl Default for Preferences {
             intervals: BTreeMap::new(),
         }
     }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn windows_notifications_require_separate_opt_in() {
+    let legacy: Preferences = serde_json::from_str(r#"{"notifications":true}"#).unwrap();
+    assert!(!legacy.notifications);
+    let opted_in = Preferences {
+        notifications: true,
+        ..legacy
+    };
+    let saved = serde_json::to_string(&opted_in).unwrap();
+    assert!(
+        serde_json::from_str::<Preferences>(&saved)
+            .unwrap()
+            .notifications
+    );
 }
 
 impl Preferences {

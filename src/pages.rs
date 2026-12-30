@@ -157,6 +157,14 @@ fn spectrum(c: &Canvas<'_>, m: &Model, [x, y, step]: [f32; 3]) {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn hidden_app_banners_reveal_neither_title_nor_body() {
+    let app = Alert::new(Source::App, "chat", "title", "body");
+    assert_eq!(contents(&app, true), ("收到一条新消息", "内容已隐藏"));
+    assert_eq!(contents(&app, false), ("title", "body"));
+}
+
 fn contents(a: &Alert, private: bool) -> (&str, &str) {
     if private && a.source == Source::App {
         ("收到一条新消息", "内容已隐藏")
@@ -645,6 +653,13 @@ fn collection(c: &Canvas<'_>, m: &mut Model) -> bool {
         );
         let empty = match (inbox, m.prefs.notifications, m.listening) {
             (false, _, _) => "把文件拖到岛上，点击文件名即可打开",
+            #[cfg(windows)]
+            (true, _, _) if !m.notification_available => "接收其他应用的通知需要 MSIX 版",
+            #[cfg(windows)]
+            (true, false, _) => "可在「设置 → 通知与电池」开启应用通知",
+            #[cfg(target_os = "macos")]
+            (true, false, _) => "这里会显示本应用的提醒",
+            #[cfg(target_os = "linux")]
             (true, false, _) => "应用通知已关闭",
             (true, true, false) => "系统暂未允许读取应用通知",
             _ => "没有新的消息",

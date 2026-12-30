@@ -305,9 +305,30 @@ fn reminders(c: &Canvas<'_>, m: &mut Model) {
 }
 
 fn messages(c: &Canvas<'_>, m: &mut Model) {
+    #[cfg(windows)]
+    if m.notification_available {
+        if toggle(
+            c,
+            123.,
+            "接收其他应用的 Windows 通知",
+            m.prefs.notifications,
+        ) {
+            m.set_notifications(!m.prefs.notifications);
+        }
+    } else {
+        c.label(
+            "当前版本仅支持自身提醒",
+            [25., 123., 14., 420.],
+            c.theme.dim,
+        );
+    }
     let p = &mut m.prefs;
-    #[cfg(not(target_os = "linux"))]
-    c.label("仅支持应用自身的提醒", [25., 123., 14., 420.], c.theme.dim);
+    #[cfg(target_os = "macos")]
+    c.label(
+        "macOS 仅显示本应用提醒",
+        [25., 123., 14., 420.],
+        c.theme.dim,
+    );
     #[cfg(target_os = "linux")]
     if toggle(c, 123., "接收应用通知", p.notifications) {
         p.notifications = !p.notifications;
@@ -315,11 +336,7 @@ fn messages(c: &Canvas<'_>, m: &mut Model) {
             m.error = Some("通知监听线程已停止".into());
         }
         if !p.notifications {
-            m.alerts.remove(&Source::App);
-            m.alerts.history.retain(|a| a.source != Source::App);
-            if m.alerts.history.is_empty() {
-                m.alerts.unread = false;
-            }
+            m.alerts.forget_apps();
         }
     }
     if toggle(c, 166., "隐藏消息内容", p.private) {
@@ -334,16 +351,30 @@ fn messages(c: &Canvas<'_>, m: &mut Model) {
             m.alerts.push(a);
         }
     }
-    let status = if !cfg!(target_os = "linux") {
-        "系统通知读取暂不可用"
-    } else if !p.notifications {
+    #[cfg(windows)]
+    let status = m.notification_status;
+    #[cfg(target_os = "macos")]
+    let status = "macOS 未提供读取其他应用通知的公开接口";
+    #[cfg(target_os = "linux")]
+    let status = if !p.notifications {
         "已关闭应用通知"
     } else if m.listening {
         "仅保留最近 30 条，退出后清空"
     } else {
         "未连接系统通知服务，请检查会话总线权限"
     };
-    c.label(status, [25., 260., 13., 424.], c.theme.dim);
+    c.label(status, [25., 250., 13., 424.], c.theme.dim);
+    #[cfg(windows)]
+    if m.notification_available {
+        c.label(
+            "Windows 通知隐私设置 ↗",
+            [25., 275., 12., 240.],
+            c.theme.accent,
+        );
+        if c.hit([22., 262., 170., 25.]) {
+            open_path(std::path::Path::new("ms-settings:privacy-notifications"));
+        }
+    }
 }
 
 fn extras(c: &Canvas<'_>, m: &mut Model) {

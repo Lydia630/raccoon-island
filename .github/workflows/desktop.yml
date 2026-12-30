@@ -22,11 +22,13 @@ jobs:
         run: |
           dotnet tool install --tool-path ./target/wix wix --version 5.0.2
           ./packaging/windows/build.ps1 -Wix ./target/wix/wix.exe
+          ./packaging/windows/build-msix.ps1 -NoBuild
       - if: runner.os != 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: Raccoon-Island-${{ runner.os }}
           path: |
             target/*.msi
+            target/*.msix
             target/*.zip
           if-no-files-found: error

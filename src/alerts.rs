@@ -120,6 +120,14 @@ impl Alerts {
     pub fn remove(&mut self, source: &Source) {
         self.remove_if(|s| s == source);
     }
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn forget_apps(&mut self) {
+        self.remove(&Source::App);
+        self.history.retain(|a| a.source != Source::App);
+        if self.history.is_empty() {
+            self.unread = false;
+        }
+    }
     pub fn remove_if(&mut self, matches: impl Fn(&Source) -> bool) {
         self.pending.retain(|a| !matches(&a.source));
         if self.current.as_ref().is_some_and(|a| matches(&a.source)) {
@@ -135,5 +143,26 @@ impl Alerts {
         self.pending.clear();
         self.dismiss();
         self.history.clear();
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabling_notifications_clears_banners_queue_and_history_but_keeps_timers() {
+        let mut alerts = Alerts::default();
+        alerts.push(Alert::new(Source::App, "chat", "sample", "text"));
+        assert!(alerts.advance(0., true));
+        alerts.forget_apps();
+        assert!(alerts.current.is_none() && alerts.history.is_empty() && !alerts.unread);
+        alerts.push(Alert::new(Source::Focus, "timer", "focus", ""));
+        alerts.push(Alert::new(Source::App, "chat", "queued", ""));
+        alerts.forget_apps();
+        assert_eq!(alerts.history.len(), 1);
+        assert!(alerts.advance(1., true));
+        assert!(alerts.current.as_ref().unwrap().source == Source::Focus);
+        assert!(!alerts.advance(10., true));
     }
 }

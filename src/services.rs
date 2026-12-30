@@ -34,6 +34,8 @@ mod native;
 #[cfg(target_os = "macos")]
 #[path = "services/macos.rs"]
 mod native;
+#[cfg(windows)]
+pub mod notifications_windows;
 #[cfg(not(target_os = "linux"))]
 use native::watch_music;
 
@@ -77,6 +79,8 @@ pub struct Services {
     pub events: Receiver<Event>,
     #[cfg(target_os = "linux")]
     pub monitor: mpsc::Sender<bool>,
+    #[cfg(windows)]
+    pub monitor: notifications_windows::Monitor,
     plugins_changed: Arc<AtomicBool>,
     media: SyncSender<MediaRequest>,
 }
@@ -122,7 +126,12 @@ impl Services {
             thread::spawn(move || watch_notifications(notifications, enabled, listen));
             monitor
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        let monitor = notifications_windows::Monitor::new(
+            out.ctx.clone(),
+            listen && notifications_windows::Monitor::available(),
+        );
+        #[cfg(target_os = "macos")]
         let _ = listen;
         let power = out.clone();
         thread::spawn(move || {
@@ -139,7 +148,7 @@ impl Services {
         Self {
             events,
             plugins_changed,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             monitor,
             media,
         }
