@@ -1,14 +1,15 @@
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{Vec2, vec2};
+#[cfg(target_os = "linux")]
 use rustix::fs::inotify::{self, ReadFlags, WatchFlags};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     env, fs,
-    mem::MaybeUninit,
-    os::fd::OwnedFd,
     path::{Path, PathBuf},
 };
+#[cfg(target_os = "linux")]
+use std::{mem::MaybeUninit, os::fd::OwnedFd};
 
 #[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub enum Skin {
@@ -55,6 +56,8 @@ impl Position {
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Preferences {
+    pub tray: bool,
+    pub hotkeys: BTreeMap<String, String>,
     pub width: u16,
     pub locked: bool,
     pub vertical: bool,
@@ -65,6 +68,8 @@ pub struct Preferences {
     pub skin: Skin,
     pub notch: bool,
     pub motion: bool,
+    // Older Windows builds saved the Linux default without offering consent.
+    #[cfg_attr(windows, serde(rename = "windows_notifications"))]
     pub notifications: bool,
     pub private: bool,
     pub battery: bool,
@@ -78,6 +83,8 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            tray: false,
+            hotkeys: BTreeMap::new(),
             width: 196,
             locked: true,
             vertical: false,
@@ -87,7 +94,7 @@ impl Default for Preferences {
             skin: Skin::Glass,
             notch: false,
             motion: true,
-            notifications: true,
+            notifications: cfg!(target_os = "linux"),
             private: false,
             battery: true,
             presentation: false,
@@ -97,6 +104,23 @@ impl Default for Preferences {
             intervals: BTreeMap::new(),
         }
     }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn windows_notifications_require_separate_opt_in() {
+    let legacy: Preferences = serde_json::from_str(r#"{"notifications":true}"#).unwrap();
+    assert!(!legacy.notifications);
+    let opted_in = Preferences {
+        notifications: true,
+        ..legacy
+    };
+    let saved = serde_json::to_string(&opted_in).unwrap();
+    assert!(
+        serde_json::from_str::<Preferences>(&saved)
+            .unwrap()
+            .notifications
+    );
 }
 
 impl Preferences {
@@ -145,6 +169,14 @@ pub struct Store {
 
 impl Store {
     pub fn open() -> Result<(Self, Preferences)> {
+        #[cfg(windows)]
+        let base = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .context("找不到 LocalAppData")?;
+        #[cfg(target_os = "macos")]
+        let base = PathBuf::from(env::var_os("HOME").context("找不到用户目录")?)
+            .join("Library/Application Support");
+        #[cfg(target_os = "linux")]
         let base = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -192,8 +224,39 @@ impl Store {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+pub struct PluginWatch(PathBuf);
+#[cfg(not(target_os = "linux"))]
+impl PluginWatch {
+    pub fn new(path: &Path) -> Result<Self> {
+        Ok(Self(path.into()))
+    }
+    pub fn listen(self, mut changed: impl FnMut()) -> Result<()> {
+        use notify::{RecursiveMode, Watcher};
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                if event.as_ref().map_or(true, |e| {
+                    !e.kind.is_access()
+                        && e.paths
+                            .iter()
+                            .any(|p| p.extension().is_some_and(|s| s == "json"))
+                }) {
+                    let _ = tx.try_send(());
+                }
+            })?;
+        watcher.watch(&self.0, RecursiveMode::NonRecursive)?;
+        while rx.recv().is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            changed();
+        }
+        Ok(())
+    }
+}
+#[cfg(target_os = "linux")]
 pub struct PluginWatch(OwnedFd);
 
+#[cfg(target_os = "linux")]
 impl PluginWatch {
     pub fn new(folder: &Path) -> Result<Self> {
         let fd = inotify::init(inotify::CreateFlags::CLOEXEC)?;

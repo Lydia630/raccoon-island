@@ -34,6 +34,8 @@ pub enum Panel {
     Reminders,
     Messages,
     Extras,
+    #[cfg(not(target_os = "linux"))]
+    Shortcuts,
 }
 
 pub struct Timer {
@@ -100,6 +102,7 @@ pub struct Navigation {
     pub panel: Panel,
     pub open: bool,
     pub pinned: bool,
+    pub explicit: bool,
     fold_at: Option<f64>,
     pub tap: Option<f64>,
     pub scroll: usize,
@@ -108,6 +111,12 @@ pub struct Navigation {
 }
 pub struct Model {
     pub prefs: Preferences,
+    #[cfg(not(target_os = "linux"))]
+    pub hotkey_errors: std::collections::BTreeMap<String, String>,
+    #[cfg(not(target_os = "linux"))]
+    pub recording: Option<String>,
+    #[cfg(not(target_os = "linux"))]
+    pub pending_binding: Option<(String, String)>,
     pub nav: Navigation,
     pub motion: Motion,
     pub store: Store,
@@ -116,6 +125,10 @@ pub struct Model {
     pub alerts: Alerts,
     pub services: Services,
     pub listening: bool,
+    #[cfg(windows)]
+    pub notification_available: bool,
+    #[cfg(windows)]
+    pub notification_status: &'static str,
     pub power: Power,
     pub song: Option<Track>,
     pub song_position: f64,
@@ -135,9 +148,27 @@ impl Model {
         let mut plugins = Reminders::default();
         plugins.reload(&store.plugins, &prefs, 0.)?;
         let services = Services::start(ctx, prefs.notifications, watch);
+        #[cfg(windows)]
+        let notification_available = crate::services::notifications_windows::Monitor::available();
         Ok(Self {
+            #[cfg(windows)]
+            notification_available,
+            #[cfg(windows)]
+            notification_status: if !notification_available {
+                "请安装带通知权限的 MSIX 版，再到此处开启"
+            } else if prefs.notifications {
+                "正在检查 Windows 授权…"
+            } else {
+                "开启后仅接收新通知，最近 30 条保存在内存中"
+            },
             motion: Motion::new(prefs.compact_size(false)),
             prefs,
+            #[cfg(not(target_os = "linux"))]
+            hotkey_errors: Default::default(),
+            #[cfg(not(target_os = "linux"))]
+            recording: None,
+            #[cfg(not(target_os = "linux"))]
+            pending_binding: None,
             desk: crate::tools::Desk::open(store.plugins.with_file_name("workbench.json"))?,
             store,
             plugins,
@@ -183,6 +214,11 @@ impl Model {
     pub fn fold(&mut self) {
         self.desk.editing = None;
         self.nav.open = false;
+        self.nav.explicit = false;
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.recording = None;
+        }
         self.nav.fold_at = None;
         self.nav.pinned = false;
         self.nav.tap = None;
@@ -212,12 +248,7 @@ impl Model {
     }
     pub fn target(&self) -> Target {
         let size = if self.nav.open {
-            match self.nav.page {
-                Page::Tools => vec2(474., 362.),
-                Page::Settings => vec2(474., 338.),
-                Page::Inbox | Page::Shelf => vec2(474., 292.),
-                _ => vec2(474., 244.),
-            }
+            vec2(474., 362.)
         } else if self.alerts.current.is_some() {
             vec2(344., 76.)
         } else {
@@ -239,6 +270,7 @@ impl Model {
         if inside
             || down
             || !n.open
+            || n.explicit
             || n.pinned
             || n.page == Page::Settings
             || self.desk.editing.is_some()
@@ -260,6 +292,47 @@ impl Model {
         self.alerts.push(a);
         if silent {
             self.alerts.remove(&Source::App);
+        }
+    }
+    #[cfg(windows)]
+    pub fn set_notifications(&mut self, enabled: bool) {
+        if !self.notification_available {
+            return;
+        }
+        self.prefs.notifications = enabled;
+        self.listening = false;
+        self.notification_status = if enabled {
+            "请在 Windows 对话框中确认授权"
+        } else {
+            self.alerts.forget_apps();
+            "已关闭并清空岛内应用通知"
+        };
+        self.services.monitor.set_enabled(enabled);
+    }
+
+    #[cfg(windows)]
+    fn poll_notifications(&mut self) {
+        use crate::services::notifications_windows::Update;
+        while let Some(update) = self.services.monitor.try_recv() {
+            if !self.prefs.notifications {
+                continue;
+            }
+            match update {
+                Update::Status(on, message) => {
+                    if !on {
+                        self.set_notifications(false);
+                    }
+                    self.listening = on;
+                    self.notification_status = message;
+                }
+                Update::Toast(alert) if self.listening => {
+                    if let Some(id) = alert.notification_id {
+                        self.alerts.replace(id);
+                    }
+                    self.receive(alert);
+                }
+                Update::Toast(_) => {}
+            }
         }
     }
     fn desktop_event(&mut self, event: Event) {
@@ -310,6 +383,8 @@ impl Model {
     }
     pub fn tick(&mut self, now: f64, hidden: bool) {
         self.now = now;
+        #[cfg(windows)]
+        self.poll_notifications();
         for _ in 0..64 {
             let Ok(e) = self.services.events.try_recv() else {
                 break;

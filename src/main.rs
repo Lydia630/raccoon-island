@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod alerts;
 mod art;
 mod desktop;
@@ -9,6 +10,8 @@ mod pages;
 mod preferences;
 mod services;
 mod settings;
+#[cfg(not(target_os = "linux"))]
+mod shortcuts;
 mod tools;
 use anyhow::{Context as _, Result};
 use art::{Assets, CORAL, Canvas, GOLD, Head, ICE};
@@ -18,6 +21,7 @@ use glass::{Glass, Material};
 use model::{Model, PAGES, Page};
 use motion::{Greeting, smooth};
 use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
 use winit::platform::x11::EventLoopBuilderExtX11;
 
 const WINDOW_SIZE: Vec2 = vec2(600., 410.);
@@ -113,6 +117,10 @@ impl Island {
         let count = match n.page {
             Page::Inbox => m.alerts.history.len(),
             Page::Shelf => m.files.len(),
+            #[cfg(not(target_os = "linux"))]
+            Page::Settings if n.panel == model::Panel::Shortcuts => {
+                7 + 18 + m.plugins.entries.len()
+            }
             Page::Settings => m.plugins.entries.len(),
             _ => 0,
         };
@@ -126,7 +134,11 @@ impl Island {
     }
     fn can_grab(&self, p: Pos2, rect: Rect) -> bool {
         let m = &self.model;
-        if m.prefs.locked || m.desk.editing.is_some() || m.alerts.current.is_some() {
+        if (cfg!(not(target_os = "linux")) && m.prefs.tray)
+            || m.prefs.locked
+            || m.desk.editing.is_some()
+            || m.alerts.current.is_some()
+        {
             return false;
         }
         if m.nav.open {
@@ -221,6 +233,14 @@ impl Island {
             )
         });
         if self.model.desk.editing.is_some() {
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        if self.model.recording.is_none()
+            && self.model.nav.open
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
+            self.model.fold();
             return;
         }
         if menu {
@@ -424,6 +444,7 @@ impl Island {
 
     fn schedule(&self, ctx: &Context, paint_at: f64) {
         let mut deadline = paint_at
+            .min(self.model.now + 3600.)
             .min(self.desktop.check_at)
             .min(self.model.next_event());
         if self.model.prefs.oled && !self.model.nav.open && self.shift_at > self.model.now {
@@ -437,13 +458,41 @@ impl Island {
 
     fn frame(&mut self, ctx: &Context) -> Result<()> {
         let now = self.start.elapsed().as_secs_f64();
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.model.now = now;
+            let pending = self.model.pending_binding.is_some();
+            self.model.with_active_bindings(|m| self.desktop.events(m));
+            if pending {
+                ctx.request_repaint();
+            }
+        }
         self.desktop.refresh(now, &self.model.prefs, ctx)?;
         let was_open = self.model.nav.open;
         let old_height = self.model.motion.height.x;
+        let alert_before = self.model.alerts.current.is_some();
         self.model.tick(now, self.desktop.hidden);
+        if alert_before != self.model.alerts.current.is_some() || was_open != self.model.nav.open {
+            ctx.request_repaint();
+        }
+        #[cfg(not(target_os = "linux"))]
+        if self.model.recording.is_some() {
+            self.model.capture(ctx);
+            if self.model.recording.is_none() {
+                self.desktop.text_focus(false)?;
+            }
+        }
         let desk = &mut self.model.desk;
         if let Err(e) = desk.clips.sync(desk.recording(), ctx) {
             desk.disable_clips(e);
+        }
+        #[cfg(not(target_os = "linux"))]
+        if self.model.prefs.tray && !self.model.nav.open && self.model.alerts.current.is_none() {
+            self.model.persist();
+            self.desktop
+                .sync(self.contour(ctx), ctx.pixels_per_point())?;
+            self.schedule(ctx, self.desktop.check_at);
+            return Ok(());
         }
         if self.desktop.hidden {
             self.drag = None;
@@ -483,14 +532,41 @@ impl Island {
         }
         let target = self.model.target();
         let target_height = target.size.y;
-        let active = self
-            .model
-            .motion
-            .advance(target, now, self.model.prefs.motion);
+        // A native icon has no visible capsule to expand from. Present the
+        // complete panel on its first frame without moving the anchor.
+        let animate_size =
+            self.model.prefs.motion && !(cfg!(not(target_os = "linux")) && self.model.prefs.tray);
+        let active = self.model.motion.advance(target, now, animate_size)
+            || (self.model.prefs.motion && now - self.model.motion.changed < 0.29);
         self.fit_surface(ctx, target_height, active);
         let contour = self.contour(ctx);
         let editing = self.model.desk.editing.is_some();
+        #[cfg(windows)]
+        if self.model.nav.open
+            && self.model.nav.page == Page::Settings
+            && self.model.nav.panel == model::Panel::Messages
+            && ctx.input(|i| i.pointer.primary_clicked())
+        {
+            // Windows presents the access prompt for the foreground UI thread.
+            self.desktop.text_focus(true)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let recording = self.model.recording.is_some();
         self.render(ctx, &contour, moving);
+        #[cfg(not(target_os = "linux"))]
+        {
+            if self.model.nav.page != Page::Settings
+                || self.model.nav.panel != model::Panel::Shortcuts
+            {
+                self.model.recording = None;
+            }
+            if recording != self.model.recording.is_some() {
+                self.desktop.text_focus(self.model.recording.is_some())?;
+            }
+        }
+        if was_open != self.model.nav.open || alert_before != self.model.alerts.current.is_some() {
+            ctx.request_repaint();
+        }
         let editor_open = self.model.desk.editing.is_some();
         if editing != editor_open || editor_open && ctx.input(|i| i.pointer.primary_pressed()) {
             self.desktop.text_focus(editor_open)?;
@@ -600,6 +676,11 @@ fn panel(c: &mut Canvas<'_>, m: &mut Model, rect: Rect) {
     if editing {
         c.click = click && m.nav.open;
     }
+    c.origin.y += match m.nav.page {
+        Page::Home | Page::Focus | Page::Music => 59.,
+        Page::Shelf | Page::Inbox => 35.,
+        _ => 0.,
+    };
     let action = pages::body(c, m) || header_hit || nav_hit;
     if !action && click && m.nav.open {
         m.tap();
@@ -647,6 +728,7 @@ fn main() -> eframe::Result {
         viewport,
         vsync: true,
         persist_window: false,
+        #[cfg(target_os = "linux")]
         event_loop_builder: Some(Box::new(|b| {
             b.with_x11();
         })),

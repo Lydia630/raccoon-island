@@ -305,18 +305,38 @@ fn reminders(c: &Canvas<'_>, m: &mut Model) {
 }
 
 fn messages(c: &Canvas<'_>, m: &mut Model) {
+    #[cfg(windows)]
+    if m.notification_available {
+        if toggle(
+            c,
+            123.,
+            "接收其他应用的 Windows 通知",
+            m.prefs.notifications,
+        ) {
+            m.set_notifications(!m.prefs.notifications);
+        }
+    } else {
+        c.label(
+            "当前版本仅支持自身提醒",
+            [25., 123., 14., 420.],
+            c.theme.dim,
+        );
+    }
     let p = &mut m.prefs;
+    #[cfg(target_os = "macos")]
+    c.label(
+        "macOS 仅显示本应用提醒",
+        [25., 123., 14., 420.],
+        c.theme.dim,
+    );
+    #[cfg(target_os = "linux")]
     if toggle(c, 123., "接收应用通知", p.notifications) {
         p.notifications = !p.notifications;
         if m.services.monitor.send(p.notifications).is_err() {
             m.error = Some("通知监听线程已停止".into());
         }
         if !p.notifications {
-            m.alerts.remove(&Source::App);
-            m.alerts.history.retain(|a| a.source != Source::App);
-            if m.alerts.history.is_empty() {
-                m.alerts.unread = false;
-            }
+            m.alerts.forget_apps();
         }
     }
     if toggle(c, 166., "隐藏消息内容", p.private) {
@@ -331,6 +351,11 @@ fn messages(c: &Canvas<'_>, m: &mut Model) {
             m.alerts.push(a);
         }
     }
+    #[cfg(windows)]
+    let status = m.notification_status;
+    #[cfg(target_os = "macos")]
+    let status = "macOS 未提供读取其他应用通知的公开接口";
+    #[cfg(target_os = "linux")]
     let status = if !p.notifications {
         "已关闭应用通知"
     } else if m.listening {
@@ -338,7 +363,18 @@ fn messages(c: &Canvas<'_>, m: &mut Model) {
     } else {
         "未连接系统通知服务，请检查会话总线权限"
     };
-    c.label(status, [25., 260., 13., 424.], c.theme.dim);
+    c.label(status, [25., 250., 13., 424.], c.theme.dim);
+    #[cfg(windows)]
+    if m.notification_available {
+        c.label(
+            "Windows 通知隐私设置 ↗",
+            [25., 275., 12., 240.],
+            c.theme.accent,
+        );
+        if c.hit([22., 262., 170., 25.]) {
+            open_path(std::path::Path::new("ms-settings:privacy-notifications"));
+        }
+    }
 }
 
 fn extras(c: &Canvas<'_>, m: &mut Model) {
@@ -411,6 +447,8 @@ pub fn show(c: &Canvas<'_>, m: &mut Model) -> bool {
         Panel::Reminders => reminders(c, m),
         Panel::Messages => messages(c, m),
         Panel::Extras => extras(c, m),
+        #[cfg(not(target_os = "linux"))]
+        Panel::Shortcuts => crate::shortcuts::settings(c, m),
     }
     let foot = m
         .storage_error
@@ -425,7 +463,24 @@ pub fn show(c: &Canvas<'_>, m: &mut Model) -> bool {
     if let Some(error) = foot {
         c.label(error, [124., 290., 11., 249.], CORAL);
     }
-    if button(c, "交互与特效", [177., 312., 120.]) {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let label = if m.prefs.tray {
+            "恢复悬浮"
+        } else if cfg!(windows) {
+            "切至托盘"
+        } else {
+            "切至菜单栏"
+        };
+        if button(c, label, [127., 337., 106.]) {
+            m.prefs.tray = !m.prefs.tray;
+        }
+        if button(c, "快捷键", [243., 337., 102.]) {
+            m.nav.panel = Panel::Shortcuts;
+            m.nav.scroll = 0;
+        }
+    }
+    if button(c, "交互与特效", [177., 305., 120.]) {
         m.nav.panel = Panel::Extras;
     }
     c.icon("power", [37., 312., 16.], c.theme.dim);

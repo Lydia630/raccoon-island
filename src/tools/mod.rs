@@ -22,7 +22,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
 };
 
@@ -56,6 +55,10 @@ struct Plugin {
     render: fn(&Canvas<'_>, &mut Model),
 }
 use Kind::*;
+#[cfg(not(target_os = "linux"))]
+pub fn targets() -> impl Iterator<Item = (Kind, &'static str)> {
+    PLUGINS.iter().map(|p| (p.kind, p.title))
+}
 const PLUGINS: &[Plugin] = &[
     Plugin {
         kind: Today,
@@ -339,13 +342,12 @@ impl Desk {
         self.counts = None;
         let tmp = self.path.with_extension("tmp");
         let bytes = serde_json::to_vec(&self.book)?;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut opts = fs::OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.create(true).truncate(true).write(true).open(&tmp)?;
         f.write_all(&bytes)?;
+        drop(f);
         fs::rename(tmp, &self.path)?;
         self.dirty = false;
         Ok(())

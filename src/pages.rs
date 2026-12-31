@@ -7,17 +7,40 @@ use crate::{
 };
 use chrono::{Datelike, Local, Timelike};
 use eframe::egui::{emath::Rot2, *};
-use std::{f32::consts::TAU, path::Path, process, sync::LazyLock, thread};
+use std::{f32::consts::TAU, path::Path, sync::LazyLock, thread};
 
 pub fn open_path(path: &Path) {
     let path = path.to_owned();
-    thread::spawn(
-        move || match process::Command::new("xdg-open").arg(&path).status() {
+    #[cfg(windows)]
+    thread::spawn(move || {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            );
+        }
+    });
+    #[cfg(unix)]
+    thread::spawn(move || {
+        match std::process::Command::new(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        })
+        .arg(&path)
+        .status()
+        {
             Ok(s) if s.success() => {}
             Ok(s) => eprintln!("打开路径失败 {s}"),
-            Err(e) => eprintln!("无法启动 xdg-open {e}"),
-        },
-    );
+            Err(e) => eprintln!("无法打开文件 {e}"),
+        }
+    });
 }
 
 fn head_pose(c: &Canvas<'_>, m: &Model, w: f32) -> Head {
@@ -132,6 +155,14 @@ fn spectrum(c: &Canvas<'_>, m: &Model, [x, y, step]: [f32; 3]) {
         };
         c.fill([x + i as f32 * step, y - h * 0.5, 3., h], 2, color);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn hidden_app_banners_reveal_neither_title_nor_body() {
+    let app = Alert::new(Source::App, "chat", "title", "body");
+    assert_eq!(contents(&app, true), ("收到一条新消息", "内容已隐藏"));
+    assert_eq!(contents(&app, false), ("title", "body"));
 }
 
 fn contents(a: &Alert, private: bool) -> (&str, &str) {
@@ -454,10 +485,15 @@ fn music(c: &Canvas<'_>, m: &mut Model) -> bool {
     let Some(song) = &m.song else {
         c.label("还没有音乐在播放", [196., 90., 18., 252.], c.theme.text);
         c.label(
-            "打开支持 MPRIS 的播放器即可控制",
+            "请打开支持系统媒体控制的播放器",
             [196., 122., 13., 252.],
             c.theme.dim,
         );
+        #[cfg(target_os = "macos")]
+        if tools::button(c, "连接音乐或 Spotify", [295., 151., 186.]) {
+            m.services.connect_music();
+            return true;
+        }
         return false;
     };
     c.label(&song.title, [196., 77., 17., 254.], c.theme.text);
@@ -617,6 +653,13 @@ fn collection(c: &Canvas<'_>, m: &mut Model) -> bool {
         );
         let empty = match (inbox, m.prefs.notifications, m.listening) {
             (false, _, _) => "把文件拖到岛上，点击文件名即可打开",
+            #[cfg(windows)]
+            (true, _, _) if !m.notification_available => "接收其他应用的通知需要 MSIX 版",
+            #[cfg(windows)]
+            (true, false, _) => "可在「设置 → 通知与电池」开启应用通知",
+            #[cfg(target_os = "macos")]
+            (true, false, _) => "这里会显示本应用的提醒",
+            #[cfg(target_os = "linux")]
             (true, false, _) => "应用通知已关闭",
             (true, true, false) => "系统暂未允许读取应用通知",
             _ => "没有新的消息",

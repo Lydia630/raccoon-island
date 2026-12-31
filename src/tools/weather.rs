@@ -47,6 +47,8 @@ pub struct Forecast {
 
 fn fetch<T: DeserializeOwned>(url: &str, fields: &[String]) -> Result<T> {
     let mut cmd = Command::new("curl");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
     cmd.args([
         "-q",
         "-fsS",

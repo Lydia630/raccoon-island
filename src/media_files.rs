@@ -5,13 +5,16 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
-use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{fs, io::Read, path::Path};
 
 fn read(path: &Path) -> Result<String> {
-    let f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
+    let mut opts = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut opts,
+        rustix::fs::OFlags::NONBLOCK.bits() as i32,
+    );
+    let f = opts.read(true).open(path)?;
     ensure!(f.metadata()?.is_file(), "请选择普通文件");
     let mut text = String::new();
     f.take(1_048_577).read_to_string(&mut text)?;

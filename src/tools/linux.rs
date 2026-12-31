@@ -1,17 +1,28 @@
 use super::*;
 use anyhow::{Context, ensure};
+#[cfg(target_os = "linux")]
 use dbus::{
     arg::prop_cast,
     blocking::{Connection, stdintf::org_freedesktop_dbus::ObjectManager},
 };
 use eframe::egui;
+use std::{sync::mpsc, thread, time::Instant};
+
+#[cfg(target_os = "linux")]
 use std::{
     io::{BufRead, BufReader},
     process::Command,
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+#[cfg(windows)]
+#[path = "linux/windows.rs"]
+mod native;
+#[cfg(target_os = "macos")]
+#[path = "linux/macos.rs"]
+mod native;
+#[cfg(not(target_os = "linux"))]
+use native::{bluetooth, volume};
 
 pub struct Job<T> {
     rx: Option<mpsc::Receiver<Result<T>>>,
@@ -73,6 +84,7 @@ pub struct System {
     rates: Option<[f64; 3]>,
 }
 
+#[cfg(target_os = "linux")]
 fn bluetooth() -> Result<Vec<(String, Option<u8>)>> {
     let conn = Connection::new_system()?;
     let objects = conn
@@ -105,7 +117,8 @@ pub fn devices(c: &Canvas<'_>, m: &mut Model) {
     }
     if m.now >= s.refresh_at || button(c, "刷新", [367., 68., 83.]) {
         s.devices.run(c.paint.ctx(), bluetooth);
-        s.refresh_at = m.now + 5.;
+        // macOS system_profiler starts a process and can take several seconds.
+        s.refresh_at = m.now + if cfg!(target_os = "macos") { 30. } else { 5. };
     }
     if let Some(err) = &s.devices.error {
         empty(c, Devices, err);
@@ -139,6 +152,7 @@ pub fn devices(c: &Canvas<'_>, m: &mut Model) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn audio_command(program: &str, args: &[&str]) -> Result<String> {
     let output = Command::new("timeout")
         .args(["3", program])
@@ -152,8 +166,10 @@ fn audio_command(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
+#[cfg(target_os = "linux")]
 const PULSE_SINK: &str = "@DEFAULT_SINK@";
 
+#[cfg(target_os = "linux")]
 fn pulse_levels() -> Result<(u32, Vec<u32>)> {
     let volume = audio_command("pactl", &["get-sink-volume", PULSE_SINK])?;
     let channels = volume
@@ -165,6 +181,7 @@ fn pulse_levels() -> Result<(u32, Vec<u32>)> {
     Ok((peak, channels))
 }
 
+#[cfg(target_os = "linux")]
 fn pulse_volume(level: Option<&str>) -> Result<(u32, bool)> {
     match level {
         Some("toggle") => {
@@ -203,6 +220,7 @@ fn pulse_volume(level: Option<&str>) -> Result<(u32, bool)> {
     Ok((percent, muted))
 }
 
+#[cfg(target_os = "linux")]
 fn volume(level: Option<&str>) -> Result<(u32, bool)> {
     // Linyaps exposes the PulseAudio socket without a direct PipeWire mount.
     if std::env::var_os("LINGLONG_APPID").is_some() {
@@ -287,6 +305,7 @@ struct Sample {
     tx: u64,
 }
 impl Sample {
+    #[cfg(target_os = "linux")]
     fn read() -> Result<Self> {
         let mut stat = String::new();
         BufReader::with_capacity(256, fs::File::open("/proc/stat")?).read_line(&mut stat)?;

@@ -1,14 +1,41 @@
 <h1 align="center">小浣熊灵动岛 · Raccoon Island</h1>
 
-<p align="center">在 Linux 桌面顶部看消息、切歌、计时。双击一下，小浣熊就会探出头来。</p>
+<p align="center">在桌面上看消息、切歌、计时。双击一下，小浣熊就会探出头来。</p>
 
 <p align="center">
   <img src="docs/preview.webp" width="720" alt="灵动岛从时钟收起为胶囊，双击后小浣熊探头，随后打开工作台、调整背景透明度并预览喝水提醒">
 </p>
 
-小浣熊灵动岛是用 Rust 编写的独立 **Linux X11** 应用。它用 egui 和 OpenGL 绘制窗口与玻璃效果，无需安装 KWin 插件。鼠标移到岛上就能展开面板，移开后自动收起。想让面板多留一会儿，点一下右上角的图钉。
+小浣熊灵动岛是用 Rust 编写的独立桌面应用，支持 Linux X11，并提供 Windows 与 macOS 实验后端。它用 egui 和 OpenGL 绘制窗口与玻璃效果，无需安装 KWin 插件。鼠标移到岛上就能展开面板，移开后自动收起。想让面板多留一会儿，点一下右上角的图钉。
 
-## 快速开始
+## Windows 与 macOS（实验性）
+
+两个平台均需稳定版 Rust。所有展开页面共用 474 × 362 逻辑点的面板。右键悬浮岛打开设置，底部按钮可切换到 Windows 通知区域或 macOS 菜单栏。单击图标开合，右键打开设置，再点「恢复悬浮」。Windows 可能将图标放在隐藏图标区，可手动拖出。
+
+进入「设置 → 快捷键」，翻页选择主面板、页面、内置工具或提醒预览，点「点击录制」，按 Ctrl 或 Alt 加字母或数字，可同时按 Shift。macOS 对应 Control / Option。Esc 取消，清除可释放快捷键。默认不注册任何组合键。重复按同一组合键收起，编辑中暂停跳转以保护草稿。热键只在程序运行时生效。
+
+### Windows x64
+
+安装 Visual Studio C++ 构建工具与 Windows SDK 后运行 `cargo build --release --locked`，可直接运行 `target/release/raccoon-island.exe`。生成每用户 MSI 安装包还需 .NET SDK 和 WiX 5。在仓库根目录使用 PowerShell：
+
+```powershell
+dotnet tool install --tool-path .\target\wix wix --version 5.0.2
+.\packaging\windows\build.ps1 -Wix .\target\wix\wix.exe
+```
+
+MSI 在当前用户开始菜单创建快捷方式。更新或卸载前请先从设置退出。配置和记录位于 `%LOCALAPPDATA%\raccoon-island`，卸载保留用户数据。音乐页使用 Windows 系统媒体会话。托盘入口是原生图标，不占用任务栏应用按钮区域。
+
+**接收其他应用的通知**需要安装已签名且受信任的 [MSIX 版](packaging/windows/MSIX.md)，或在开发者模式注册应用清单。普通 MSI 和独立 EXE 不含此包身份。先退出旧版，再从开始菜单启动 MSIX 版，进入「设置 → 通知与电池」，打开「接收其他应用的 Windows 通知」，在系统弹窗中授权。默认关闭，旧版配置不会自动开启。
+
+授权后仅处理运行期间新到达、带有可读文本的 Windows 通知。不会补读通知中心历史，也不会清除系统通知。仅在内存中保留最近 30 条，关闭监听或检测到撤权时清除岛内应用消息。演示保护会隐藏并静默接收，彻底停止读取请关闭监听。应用自绘浮窗、被系统过滤或迅速撤回的通知可能无法显示。
+
+### macOS 12+
+
+安装 Xcode Command Line Tools，执行 `bash packaging/macos/build.sh`。生成的应用压缩包在 target 下，默认匹配本机架构。脚本仅作本地临时签名，未公证。配置位于 `~/Library/Application Support/raccoon-island`。在音乐页主动连接 Music 或 Spotify 后按系统提示授权自动化。
+
+macOS 的公开通知接口仅提供本应用收到的通知，暂不支持读取其他应用通知。两个平台的内置计时和 JSON 提醒均可用。蓝牙电量取决于设备，天气使用系统 curl。剪贴板记录默认关闭。下文的 X11 依赖、桌面服务和 XDG 路径仅适用于 Linux。
+
+## Linux 快速开始
 
 需要 X11 桌面、支持 OpenGL 的显卡驱动和 [Rust 稳定版工具链](https://rustup.rs/)。建议使用最新版 stable，当前没有原生 Wayland 后端。
 
@@ -85,7 +112,7 @@ install -Dm644 raccoon-island.desktop "$HOME/.local/share/applications/raccoon-i
 
 ## 桌面集成与隐私
 
-- **通知**默认开启，通过会话 D-Bus 监听标准桌面通知，系统原有通知仍会显示。岛内仅在内存保留最近 30 条消息，退出后清空。若收不到通知，先到「设置 → 通知与电池」检查监听状态，部分桌面会限制 D-Bus 监听权限。
+- **Linux 通知**默认开启，通过会话 D-Bus 监听标准桌面通知，系统原有通知仍会显示。岛内仅在内存保留最近 30 条消息，退出后清空。若收不到通知，先到「设置 → 通知与电池」检查监听状态，部分桌面会限制 D-Bus 监听权限。
 - **屏幕共享**前可在「设置 → 交互与特效」开启「演示保护」。灵动岛会静默接收并隐藏应用消息，系统自己的弹窗仍需在桌面设置中关闭。要停止接收并清除岛内应用通知，请关闭「接收应用通知」。
 - **剪贴板**默认关闭。开启后最多保留 30 条文本，停用或退出即清空记录。开关状态会保存，复制敏感信息前建议暂停记录。
 - **电池、蓝牙和音量**分别依赖 UPower、BlueZ 和 WirePlumber 的 `wpctl`。电池放电时，低电量提醒分为 20% 和 10% 两档。
