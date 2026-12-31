@@ -1,5 +1,13 @@
 name: Desktop builds
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: "创建桌面测试版发布草稿（仅默认分支）"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -23,6 +31,8 @@ jobs:
           dotnet tool install --tool-path ./target/wix wix --version 5.0.2
           ./packaging/windows/build.ps1 -Wix ./target/wix/wix.exe
           ./packaging/windows/build-msix.ps1 -NoBuild
+          $version = (Select-String '^version = "([^"]+)"' Cargo.toml).Matches[0].Groups[1].Value
+          Compress-Archive -LiteralPath target/release/raccoon-island.exe, THIRD-PARTY-NOTICES -DestinationPath "target/Raccoon-Island-$version-x64-portable.zip"
       - if: runner.os != 'Linux'
         uses: actions/upload-artifact@v4
         with:
@@ -32,3 +42,48 @@ jobs:
             target/*.msix
             target/*.zip
           if-no-files-found: error
+
+  draft:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.draft_release &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Raccoon-Island-*
+          merge-multiple: true
+          path: dist
+      - name: Check packages and prepare checksums
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          msi=(Raccoon-Island-*-x64.msi)
+          [[ ${#msi[@]} == 1 && ${msi[0]} =~ ^Raccoon-Island-([0-9]+\.[0-9]+\.[0-9]+)-x64\.msi$ ]]
+          version=${BASH_REMATCH[1]}
+          packages=("${msi[0]}" "Raccoon-Island-$version-x64-portable.zip"
+                    "Raccoon-Island-$version-x64-unsigned.msix" raccoon-island-"$version"-*-apple-darwin.zip)
+          [[ ${#packages[@]} == 4 && ${packages[3]} =~ -(aarch64|x86_64)-apple-darwin\.zip$ ]]
+          for file in "${packages[@]}"; do
+            test -s "$file"
+            if [[ $file != *.msi ]]; then unzip -tq "$file"; fi
+          done
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "MAC_ZIP=${packages[3]}" >> "$GITHUB_ENV"
+      - name: Create unpublished desktop prerelease
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${VERSION}-desktop.${GITHUB_RUN_NUMBER}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "小浣熊灵动岛 $VERSION · Windows 与 macOS 测试版" \
+            --notes "Windows x64 可选 MSI 或 portable.zip。未签名的 MSIX 仅供开发测试，通知读取需要包身份和系统授权。macOS 压缩包按文件名标识架构，应用未经公证。校验值见 SHA256SUMS.txt。" \
+            "Raccoon-Island-$VERSION-x64.msi" "Raccoon-Island-$VERSION-x64-unsigned.msix" \
+            "Raccoon-Island-$VERSION-x64-portable.zip" "$MAC_ZIP" SHA256SUMS.txt

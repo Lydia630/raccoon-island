@@ -10,7 +10,11 @@
 
 ## Windows 与 macOS（实验性）
 
-两个平台均需稳定版 Rust。所有展开页面共用 474 × 362 逻辑点的面板。右键悬浮岛打开设置，底部按钮可切换到 Windows 通知区域或 macOS 菜单栏。单击图标开合，右键打开设置，再点「恢复悬浮」。Windows 可能将图标放在隐藏图标区，可手动拖出。
+**下载安装** · [0.2.4 桌面测试版（贡献者 Fork，PR #1 对应版本）](https://github.com/TudouXiang/raccoon-island/releases/tag/v0.2.4-desktop.1)。Windows x64 可选 MSI 安装包或便携 ZIP，macOS Apple Silicon 请选择 `aarch64-apple-darwin.zip`。Windows 安装包未签名，macOS 应用未经公证。未签名 MSIX 仅供开发测试。校验值见同页的 `SHA256SUMS.txt`。仅从源码编译时需要 Rust。
+
+所有展开页面共用 474 × 362 逻辑点的面板。右键悬浮岛打开设置，底部按钮可切换到 Windows 通知区域或 macOS 菜单栏。单击图标开合，右键打开设置，再点「恢复悬浮」。Windows 可能将图标放在隐藏图标区，可手动拖出。
+
+维护者可在 GitHub Actions 的 **Desktop builds → Run workflow** 选择默认分支并勾选「创建桌面测试版发布草稿」。三平台测试及打包成功后，工作流校验附件、生成 SHA-256 清单并创建独立的预发布草稿。请核对签名、版本和附件后手动发布。普通推送和 PR 仅上传构建产物。
 
 进入「设置 → 快捷键」，翻页选择主面板、页面、内置工具或提醒预览，点「点击录制」，按 Ctrl 或 Alt 加字母或数字，可同时按 Shift。macOS 对应 Control / Option。Esc 取消，清除可释放快捷键。默认不注册任何组合键。重复按同一组合键收起，编辑中暂停跳转以保护草稿。热键只在程序运行时生效。
 
