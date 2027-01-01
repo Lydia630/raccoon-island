@@ -20,6 +20,7 @@ pub struct Palette {
     pub dim: Color32,
     pub accent: Color32,
     pub tint: [f32; 4],
+    pub new_year: bool,
 }
 impl crate::preferences::Preferences {
     pub fn palette(&self) -> Palette {
@@ -41,6 +42,7 @@ impl crate::preferences::Preferences {
             dim: text.gamma_multiply(0.8),
             accent: color(accent),
             tint: [r, g, b, 0.95],
+            new_year: false,
         }
     }
 }
@@ -59,6 +61,16 @@ impl Skin {
                     dim: Color32::from_rgb(110, 77, 65),
                     accent: Color32::from_rgb(156, 68, 37),
                     tint: [0.989, 0.854, 0.731, 0.93],
+                    new_year: false,
+                };
+            }
+            Skin::NewYear => {
+                return Palette {
+                    text: Color32::from_rgb(255, 248, 234),
+                    dim: Color32::from_rgb(218, 211, 224),
+                    accent: GOLD,
+                    tint: [0.043, 0.061, 0.156, 0.9],
+                    new_year: true,
                 };
             }
         };
@@ -67,6 +79,7 @@ impl Skin {
             dim: Color32::from_rgb(197, 207, 230),
             accent,
             tint,
+            new_year: false,
         }
     }
 }
@@ -114,6 +127,7 @@ fn fonts(ctx: &Context) {
 pub struct Assets {
     face: TextureHandle,
     smile: TextureHandle,
+    party_hat: TextureHandle,
     icons: TextureHandle,
     pub cover: TextureHandle,
 }
@@ -139,6 +153,7 @@ impl Assets {
         Ok(Self {
             face: png(ctx, "face", include_bytes!("../assets/face.png"))?,
             smile: png(ctx, "smile", include_bytes!("../assets/smile.png"))?,
+            party_hat: png(ctx, "party-hat", include_bytes!("../assets/party-hat.png"))?,
             icons: png(ctx, "icons", include_bytes!("../assets/icons.png"))?,
             cover: png(ctx, "cover", include_bytes!("../assets/cover.png"))?,
         })
@@ -245,11 +260,21 @@ impl Canvas<'_> {
         } else {
             &self.art.face
         };
-        let mut mesh = Mesh::with_texture(tex.id());
-        mesh.add_rect_with_uv(rect, UV, Color32::WHITE);
         let rot = Rot2::from_angle(pose.angle);
-        mesh.rotate(rot, center);
-        self.paint.add(mesh);
+        let draw = |texture: &TextureHandle, bounds| {
+            let mut mesh = Mesh::with_texture(texture.id());
+            mesh.add_rect_with_uv(bounds, UV, Color32::WHITE);
+            mesh.rotate(rot, center);
+            self.paint.add(mesh);
+        };
+        draw(tex, rect);
+        if self.theme.new_year {
+            let hat = Rect::from_center_size(
+                center + vec2(-23., -93.) * scale,
+                Vec2::splat(120. * scale),
+            );
+            draw(&self.art.party_hat, hat);
+        }
         if !pose.happy {
             for x in [-34., 43.] {
                 let eye = center + rot * ((vec2(x, 10.) + pose.look) * scale);

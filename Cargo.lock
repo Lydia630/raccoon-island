@@ -2096,7 +2096,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "raccoon-island"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "block2 0.6.2",

@@ -18,6 +18,7 @@ pub enum Skin {
     Glass,
     Cream,
     Aurora,
+    NewYear,
 }
 
 #[derive(Default, Serialize, Deserialize, Clone, Copy, PartialEq)]

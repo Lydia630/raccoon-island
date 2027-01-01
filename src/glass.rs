@@ -23,6 +23,7 @@ pub struct Material {
     pub optics: [f32; 4],
     pub tint: [f32; 4],
     pub accent: [f32; 3],
+    pub new_year: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -153,7 +154,7 @@ pub struct Glass {
     cache: Arc<Mutex<Cache>>,
     program: glow::Program,
     vao: glow::VertexArray,
-    slots: [Option<glow::UniformLocation>; 4],
+    slots: [Option<glow::UniformLocation>; 5],
 }
 
 fn attach(gl: &glow::Context, program: glow::Program, kind: u32, code: &str) -> Result<()> {
@@ -195,8 +196,8 @@ impl Glass {
                 "玻璃程序链接失败 {}",
                 gl.get_program_info_log(program)
             );
-            let slots =
-                ["box", "optics", "tint", "accent"].map(|s| gl.get_uniform_location(program, s));
+            let slots = ["box", "optics", "tint", "accent", "newYear"]
+                .map(|s| gl.get_uniform_location(program, s));
             Ok(Self {
                 cache: Default::default(),
                 program,
@@ -263,6 +264,7 @@ impl Glass {
             gl.uniform_4_f32_slice(self.slots[1].as_ref(), &m.optics);
             gl.uniform_4_f32_slice(self.slots[2].as_ref(), &m.tint);
             gl.uniform_3_f32_slice(self.slots[3].as_ref(), &m.accent);
+            gl.uniform_1_i32(self.slots[4].as_ref(), i32::from(m.new_year));
             // The glass is the first layer on a transparent, cleared viewport.
             gl.disable(glow::BLEND);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);

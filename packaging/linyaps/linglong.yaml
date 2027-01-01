@@ -2,7 +2,7 @@ version: "1"
 package:
   id: io.github.lydia630.raccoon-island
   name: Raccoon Island
-  version: 0.2.4.0
+  version: 0.2.5.0
   kind: app
   description: |
     小浣熊灵动岛，在 X11 桌面上查看消息、控制音乐和管理休息提醒。

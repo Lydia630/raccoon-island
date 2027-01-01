@@ -6,6 +6,7 @@ mod glass;
 mod media_files;
 mod model;
 mod motion;
+mod new_year;
 mod pages;
 mod preferences;
 mod services;
@@ -315,13 +316,17 @@ impl Island {
             )
         });
         let pet = a.greeting.map(|_| {
+            let pet_size = if m.prefs.palette().new_year {
+                new_year::GREETING_SIZE
+            } else {
+                vec2(162., 120.)
+            };
             let delta = if m.prefs.vertical {
-                vec2(side * (size.x / 2. + 92.), 0.)
+                vec2(side * ((size.x + pet_size.x) / 2. + 11.), 0.)
             } else {
                 let sign = if fraction.y > 0.5 { -1. } else { 1. };
-                vec2(0., sign * (size.y / 2. + 70.))
+                vec2(0., sign * ((size.y + pet_size.y) / 2. + 10.))
             };
-            let pet_size = vec2(162., 120.);
             let center = surface.shrink2(pet_size / 2.).clamp(rect.center() + delta);
             Rect::from_center_size(center, pet_size)
         });
@@ -359,6 +364,7 @@ impl Island {
             edge: c.edge,
             tint,
             accent: [r, g, b],
+            new_year: theme.new_year,
             optics: [
                 p.x,
                 p.y,
@@ -597,9 +603,14 @@ impl Island {
 
 fn greeting(c: &mut Canvas<'_>, m: &Model, rect: Rect) {
     let elapsed = (m.now - m.motion.greeting.unwrap()) as f32;
-    let pose = Greeting::at(if m.prefs.motion { elapsed } else { 0.75 });
+    let t = if m.prefs.motion { elapsed } else { 0.75 };
+    let pose = Greeting::at(t);
     let xy = rect.center() - c.origin;
     c.paint.set_opacity(pose.alpha);
+    if c.theme.new_year {
+        new_year::celebrate(c, xy, t, pose);
+        return;
+    }
     c.head(
         xy.into(),
         Head {

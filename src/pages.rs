@@ -150,6 +150,8 @@ fn spectrum(c: &Canvas<'_>, m: &Model, [x, y, step]: [f32; 3]) {
         };
         let color = if i % 2 == 0 {
             c.theme.accent
+        } else if c.theme.new_year {
+            CORAL
         } else {
             Color32::from_rgb(106, 200, 248)
         };
@@ -427,6 +429,8 @@ fn home(c: &Canvas<'_>, m: &mut Model) -> bool {
     };
     let caption = if m.timer.end.is_some() {
         format!("专注中   ·   {}", clock(m.timer.seconds(m.now)))
+    } else if c.theme.new_year {
+        "新年快乐   ·   摸摸我的头".to_owned()
     } else {
         format!("{hello}   ·   摸摸我的头")
     };
@@ -450,11 +454,20 @@ fn home(c: &Canvas<'_>, m: &mut Model) -> bool {
         );
     }
     c.icon("spark", [285., 73. + (t * 1.8).sin() * 3., 16.], GOLD);
-    c.icon("spark", [416., 141., 12.], ICE);
-    let hover = c.hover([285., 62., 131., 96.]);
+    c.icon(
+        "spark",
+        [416., 141., 12.],
+        if c.theme.new_year { CORAL } else { ICE },
+    );
+    let (y, hitbox) = if c.theme.new_year {
+        (115., [285., 48., 131., 117.])
+    } else {
+        (108., [285., 62., 131., 96.])
+    };
+    let hover = c.hover(hitbox);
     let mut pose = head_pose(c, m, if hover { 126. } else { 117. });
     pose.happy |= hover && c.down;
-    c.head([352., 108. + (t * 1.45).sin() * 3.], pose);
+    c.head([352., y + (t * 1.45).sin() * 3.], pose);
     if hover {
         c.paint.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }

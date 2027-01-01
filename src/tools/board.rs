@@ -107,18 +107,23 @@ pub fn show(c: &Canvas<'_>, m: &mut Model) {
         empty(c, Today, "所有插件均已停用，点管理重新开启");
     }
     let day = Local::now().date_naive();
-    for (i, k) in cards.into_iter().skip(m.desk.group * 9).take(9).enumerate() {
-        let x = 24. + (i % 3) as f32 * 144.;
-        let y = 94. + (i / 3) as f32 * 68.;
-        let b = [x, y, 138., 61.];
-        let accent = [
+    let colors = if c.theme.new_year {
+        [GOLD, CORAL, c.theme.text, CORAL, GOLD, c.theme.text]
+    } else {
+        [
             GOLD,
             Color32::from_rgb(143, 201, 255),
             ICE,
             Color32::from_rgb(208, 179, 255),
             CORAL,
             Color32::from_rgb(155, 229, 164),
-        ][k as usize % 6];
+        ]
+    };
+    for (i, k) in cards.into_iter().skip(m.desk.group * 9).take(9).enumerate() {
+        let x = 24. + (i % 3) as f32 * 144.;
+        let y = 94. + (i / 3) as f32 * 68.;
+        let b = [x, y, 138., 61.];
+        let accent = colors[k as usize % colors.len()];
         let tint = if m.desk.enabled(k) {
             accent
         } else {

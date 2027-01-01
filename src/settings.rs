@@ -117,46 +117,52 @@ fn transparency_slider(c: &Canvas<'_>, m: &mut Model) {
 
 fn appearance(c: &Canvas<'_>, m: &mut Model) {
     let p = &mut m.prefs;
-    for (i, (name, skin, color)) in [
+    let skins = [
         ("曜石黑", Skin::Black, [17, 18, 25]),
         ("液态玻璃", Skin::Glass, [83, 133, 178]),
         ("奶油棕", Skin::Cream, [236, 180, 146]),
         ("流光云雾", Skin::Aurora, [183, 129, 230]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = 24. + 108. * i as f32;
-        let b = [x, 99., 102., 60.];
-        c.fill(
-            b,
-            14,
-            c.ink(if p.skin_override.is_none() && skin == p.skin {
-                0.15
-            } else {
-                0.066
-            }),
-        );
-        if p.skin_override.is_none() && skin == p.skin {
+        ("零点烟火", Skin::NewYear, [196, 52, 68]),
+    ];
+    let step = 432. / skins.len() as f32;
+    for (i, (name, skin, [r, g, b])) in skins.into_iter().enumerate() {
+        let x = 24. + step * i as f32;
+        let mid = x + (step - 6.) / 2.;
+        let bounds = [x, 99., step - 6., 60.];
+        let selected = p.skin_override.is_none() && skin == p.skin;
+        c.fill(bounds, 14, c.ink(if selected { 0.15 } else { 0.066 }));
+        if selected {
             c.paint.rect_stroke(
-                c.rect(b),
+                c.rect(bounds),
                 14,
-                Stroke::new(1.0_f32, c.ink(0.36)),
+                Stroke::new(
+                    1.0_f32,
+                    if c.theme.new_year {
+                        c.theme.accent
+                    } else {
+                        c.ink(0.36)
+                    },
+                ),
                 StrokeKind::Inside,
             );
         }
-        let center = c.pt([x + 51., 118.]);
+        let center = c.pt([mid, 118.]);
         c.paint
-            .circle_filled(center, 11., Color32::from_rgb(color[0], color[1], color[2]));
+            .circle_filled(center, 11., Color32::from_rgb(r, g, b));
         c.paint
             .circle_stroke(center, 11., Stroke::new(1.0_f32, WHITE.gamma_multiply(0.4)));
-        if p.skin_override.is_none() && p.skin == skin {
-            c.icon("check", [x + 51., 118., 13.], WHITE);
+        if selected {
+            c.icon("check", [mid, 118., 13.], WHITE);
+        } else if skin == Skin::NewYear {
+            c.icon("spark", [mid, 118., 14.], crate::art::GOLD);
         }
-        c.centered(name, [x + 51., 144., 12.5], c.theme.text);
-        if c.hit(b) {
+        c.centered(name, [mid, 144., 12.5], c.theme.text);
+        if c.hit(bounds) && !selected {
             p.skin = skin;
             p.skin_override = None;
+            if skin == Skin::NewYear {
+                m.motion.sweep = m.now;
+            }
         }
     }
     c.label("岛的形态", [25., 178., 14., 150.], c.theme.text);

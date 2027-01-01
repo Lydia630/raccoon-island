@@ -4,6 +4,7 @@ uniform vec4 box;  // width, height, corner radius, notch edge (+/-1 top/bottom,
 uniform vec4 optics; // pointer x/y, glint position, orb separation
 uniform vec4 tint;
 uniform vec3 accent;
+uniform bool newYear;
 
 float capsule(vec2 p, vec2 halfSize, float r) {
     vec2 q = abs(p)-halfSize+r;
@@ -66,10 +67,17 @@ void main() {
     }
     vec2 ray=q-optics.xy;
     float glow=exp(-dot(ray,ray)*1.8);
-    float offset=q.x+q.y*0.32-optics.z;
+    vec2 axis=newYear && box.y>box.x ? q.yx : q;
+    float offset=axis.x+axis.y*0.32-optics.z;
     float beam=exp(-offset*offset*9.);
     vec3 body=tint.rgb+vec3(0.012,0.021,0.042)*(1.-q.y);
     body+=accent*(glow*0.081+beam*0.06);
+    if (newYear) {
+        vec2 dusk=axis-vec2(-0.88,0.8);
+        vec2 flare=axis-vec2(0.94,-0.72);
+        body+=vec3(0.43,0.047,0.058)*exp(-dot(dusk,dusk)*1.28);
+        body+=vec3(0.32,0.074,0.019)*exp(-dot(flare,flare)*1.6);
+    }
     if (interior) {
         frag=vec4(body*tint.a,tint.a);
         return;
@@ -78,10 +86,12 @@ void main() {
     float light=abs(dot(normal,vec2(-0.6,-0.8)));
     float square=light*light;
     float shine=square*square*light;
-    vec3 edgeColor=mix(accent,vec3(0.78,0.57,1.),smoothstep(-1.,1.,q.x));
+    vec3 edgeColor=mix(accent,newYear ? vec3(1.,0.28,0.22) : vec3(0.78,0.57,1.),smoothstep(-1.,1.,axis.x));
     body+=bevel*edgeColor*(0.067+0.12*shine+0.12*glow);
     float rim=1.-smoothstep(0.2,0.5+aa,abs(d+0.55));
-    body+=vec3(0.91,0.96,1.)*rim*(0.15+0.29*shine+0.21*glow+0.24*beam);
+    vec3 rimColor=newYear ? vec3(1.,0.78,0.38) : vec3(0.91,0.96,1.);
+    body+=rimColor*rim*(0.15+0.29*shine+0.21*glow+0.24*beam);
+    if (newYear) body+=accent*rim*(0.23+0.53*beam);
     body+=edgeColor*exp(-abs(d+3.3+normal.y*1.25)*0.8)*(0.034+0.052*beam);
     float alpha=min(1.0,tint.a+0.16*rim);
     frag=mix(shadow,vec4(body*alpha,alpha),mask);

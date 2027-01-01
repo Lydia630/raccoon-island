@@ -231,6 +231,9 @@ impl Model {
         self.fold();
         self.motion.greeting = Some(self.now);
         self.motion.shake = self.now;
+        if self.prefs.palette().new_year {
+            self.motion.sweep = self.now;
+        }
     }
     pub fn playing(&self) -> bool {
         self.song.as_ref().is_some_and(|t| t.playing)
